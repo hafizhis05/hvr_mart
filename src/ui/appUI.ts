@@ -180,7 +180,6 @@ export class AppUI {
             </div>
           </div>
           <div class="header-right">
-            <button type="button" id="btn-hdr-add-prod" class="btn-green" style="padding:6px 12px;font-size:11.5px">+ Tambah Produk</button>
             <span id="hdr-status-text" class="header-status mono">H1 06:00 · Pagi · Berjalan</span>
             <button type="button" id="btn-toggle-sidebar" class="header-toggle-btn">
               ${this.sidebarCollapsed ? 'Menu' : 'Tutup Menu'}
@@ -250,7 +249,6 @@ export class AppUI {
                   </div>
                   <div class="dock-sep"></div>
                   <div class="dock-group">
-                    <button type="button" id="btn-act-add-prod" class="ctrl-btn act-restock">+Tambah Produk</button>
                     <button type="button" id="btn-act-masuk" class="ctrl-btn act-masuk">+Barang Masuk</button>
                     <button type="button" id="btn-act-restock" class="ctrl-btn act-restock">Restock</button>
                     <button type="button" id="btn-act-keluar" class="ctrl-btn act-jual">Barang Keluar</button>
@@ -363,12 +361,6 @@ export class AppUI {
       btn.addEventListener('click', () => this.store.setSpeed(sp));
     });
 
-    (this.root.querySelector('#btn-hdr-add-prod') as HTMLButtonElement).addEventListener('click', () =>
-      this.openAddProductModal()
-    );
-    (this.root.querySelector('#btn-act-add-prod') as HTMLButtonElement).addEventListener('click', () =>
-      this.openAddProductModal()
-    );
     (this.root.querySelector('#btn-act-masuk') as HTMLButtonElement).addEventListener('click', () =>
       this.openInboundModal()
     );
@@ -440,10 +432,7 @@ export class AppUI {
 
         <form id="form-inbound" class="modal-form">
           <label class="field-group">
-            <span style="display:flex;justify-content:space-between;align-items:center">
-              <span>Pilih Produk</span>
-              <button type="button" class="inv-row-btn" id="in-new-prod-link" style="font-size:11px">+ Tambah Produk Baru</button>
-            </span>
+            <span>Pilih Produk</span>
             <select id="in-prod" required>
               ${snap.productIds
                 .map((id) => {
@@ -523,9 +512,6 @@ export class AppUI {
 
     this.modalHostEl.querySelector('#m-close')?.addEventListener('click', () => this.closeModal());
     this.modalHostEl.querySelector('#m-cancel')?.addEventListener('click', () => this.closeModal());
-    this.modalHostEl.querySelector('#in-new-prod-link')?.addEventListener('click', () => {
-      this.openAddProductModal(true);
-    });
     this.modalHostEl.querySelector('#in-add-rack')?.addEventListener('click', () => {
       this.store.addWarehouseRack();
       this.openInboundModal(prodSel.value);
