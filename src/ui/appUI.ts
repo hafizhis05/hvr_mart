@@ -94,6 +94,7 @@ export class AppUI {
   private exportStatusText = '';
   private outboundFeedback: { ok: boolean; msg: string } | null = null;
   private capacityFeedback: { ok: boolean; msg: string } | null = null;
+  private productFeedback: { ok: boolean; msg: string } | null = null;
   private staffRefreshTimer = 0;
 
   // Persistent DOM refs
@@ -179,6 +180,7 @@ export class AppUI {
             </div>
           </div>
           <div class="header-right">
+            <button type="button" id="btn-hdr-add-prod" class="btn-green" style="padding:6px 12px;font-size:11.5px">+ Tambah Produk</button>
             <span id="hdr-status-text" class="header-status mono">H1 06:00 · Pagi · Berjalan</span>
             <button type="button" id="btn-toggle-sidebar" class="header-toggle-btn">
               ${this.sidebarCollapsed ? 'Menu' : 'Tutup Menu'}
@@ -248,6 +250,7 @@ export class AppUI {
                   </div>
                   <div class="dock-sep"></div>
                   <div class="dock-group">
+                    <button type="button" id="btn-act-add-prod" class="ctrl-btn act-restock">+Tambah Produk</button>
                     <button type="button" id="btn-act-masuk" class="ctrl-btn act-masuk">+Barang Masuk</button>
                     <button type="button" id="btn-act-restock" class="ctrl-btn act-restock">Restock</button>
                     <button type="button" id="btn-act-keluar" class="ctrl-btn act-jual">Barang Keluar</button>
@@ -360,6 +363,12 @@ export class AppUI {
       btn.addEventListener('click', () => this.store.setSpeed(sp));
     });
 
+    (this.root.querySelector('#btn-hdr-add-prod') as HTMLButtonElement).addEventListener('click', () =>
+      this.openAddProductModal()
+    );
+    (this.root.querySelector('#btn-act-add-prod') as HTMLButtonElement).addEventListener('click', () =>
+      this.openAddProductModal()
+    );
     (this.root.querySelector('#btn-act-masuk') as HTMLButtonElement).addEventListener('click', () =>
       this.openInboundModal()
     );
@@ -431,7 +440,10 @@ export class AppUI {
 
         <form id="form-inbound" class="modal-form">
           <label class="field-group">
-            <span>Pilih Produk</span>
+            <span style="display:flex;justify-content:space-between;align-items:center">
+              <span>Pilih Produk</span>
+              <button type="button" class="inv-row-btn" id="in-new-prod-link" style="font-size:11px">+ Tambah Produk Baru</button>
+            </span>
             <select id="in-prod" required>
               ${snap.productIds
                 .map((id) => {
@@ -511,6 +523,9 @@ export class AppUI {
 
     this.modalHostEl.querySelector('#m-close')?.addEventListener('click', () => this.closeModal());
     this.modalHostEl.querySelector('#m-cancel')?.addEventListener('click', () => this.closeModal());
+    this.modalHostEl.querySelector('#in-new-prod-link')?.addEventListener('click', () => {
+      this.openAddProductModal(true);
+    });
     this.modalHostEl.querySelector('#in-add-rack')?.addEventListener('click', () => {
       this.store.addWarehouseRack();
       this.openInboundModal(prodSel.value);
@@ -549,7 +564,7 @@ export class AppUI {
   /**
    * 2. MODAL: + TAMBAH PRODUK BARU
    */
-  private openAddProductModal(): void {
+  private openAddProductModal(returnToInbound = false): void {
     const snap = this.latestSnap;
     this.modalHostEl.innerHTML = `
       <div class="modal-card">
@@ -661,8 +676,19 @@ export class AppUI {
         return;
       }
 
+      const added = res.product!;
+      this.productFeedback = {
+        ok: true,
+        msg: `Produk "${added.config.nama}" (${added.config.kategori}) berhasil ditambahkan dengan stok awal gudang ${added.stokGudang} ${added.config.satuan}.`,
+      };
       this.closeModal();
-      this.renderPageContent(this.latestSnap);
+      if (returnToInbound) {
+        this.openInboundModal(added.config.id);
+      } else {
+        this.inventoryCategory = 'ALL';
+        this.inventorySearch = '';
+        this.switchSection('persediaan');
+      }
     });
   }
 
@@ -1040,6 +1066,7 @@ export class AppUI {
             <button type="button" class="btn-secondary" id="btn-open-reset-top">Reset Data Simulasi</button>
           </div>
         </div>
+        ${this.productFeedback ? `<div class="${this.productFeedback.ok ? 'form-success' : 'form-error'}">${escapeHtml(this.productFeedback.msg)}</div>` : ''}
 
         <div class="card-white capacity-card">
           <div class="cap-top-row">
