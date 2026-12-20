@@ -1,0 +1,355 @@
+export type ProductId = string;
+
+export type FixtureId =
+  | 'chiller_minuman'
+  | 'rak_snack'
+  | 'rak_mie'
+  | 'rak_deterjen'
+  | 'rak_susu'
+  | 'rak_sikat_pasta'
+  | 'freezer_eskrim'
+  | 'freezer_nugget';
+
+export type ZoneId =
+  | 'receiving_dock'
+  | 'warehouse_storage'
+  | 'staging_restock'
+  | 'damaged_zone'
+  | 'expired_zone'
+  | 'staff_corridor';
+
+export type SelectableId = FixtureId | ZoneId | 'delivery_truck';
+
+export type StockStatus = 'NORMAL' | 'MENIPIS' | 'HABIS';
+
+export type TimePeriod = 'Pagi' | 'Siang' | 'Sore' | 'Malam';
+
+export type ReceiptCondition = 'NORMAL' | 'RUSAK' | 'SALAH_KIRIM';
+
+export type FlowEventType =
+  | 'BARANG_MASUK'
+  | 'RESTOCK'
+  | 'RESTOCK_BERHASIL'
+  | 'BARANG_KELUAR'
+  | 'STOK_GUDANG_KURANG'
+  | 'STOK_HABIS'
+  | 'KEDALUWARSA'
+  | 'RUSAK'
+  | 'SALAH_KIRIM'
+  | 'PERINGATAN_ROP'
+  | 'SISTEM';
+
+export type NavSection =
+  | 'dashboard'
+  | 'visualisasi'
+  | 'karyawan'
+  | 'persediaan'
+  | 'barang_keluar'
+  | 'stock_flow'
+  | 'grafik'
+  | 'riwayat'
+  | 'informasi';
+
+export type CameraPreset = 'isometrik' | 'atas' | 'depan_truk' | 'interior' | 'gudang' | 'reset';
+
+export type StaffTeam = 'PENERIMAAN' | 'RESTOCK' | 'QC';
+
+export type StaffWorkStatus =
+  | 'Menunggu truk'
+  | 'Menunggu tugas'
+  | 'Sedang bekerja'
+  | 'Membawa barang'
+  | 'Memeriksa produk'
+  | 'Menyelesaikan tugas';
+
+export type TruckDeliveryState =
+  | 'WAITING_FOR_TRUCK'
+  | 'TRUCK_ARRIVING'
+  | 'TRUCK_PARKED'
+  | 'DOOR_OPENING'
+  | 'READY_TO_UNLOAD'
+  | 'UNLOADING'
+  | 'UNLOADING_COMPLETED'
+  | 'DOOR_CLOSING'
+  | 'TRUCK_DEPARTING';
+
+export interface TruckCratePayload {
+  productId: ProductId;
+  productName: string;
+  goodQty: number;
+  badQty: number;
+  condition: ReceiptCondition;
+  expiryDate?: string;
+  note?: string;
+}
+
+export interface ShipmentOrder {
+  id: number;
+  productId: ProductId;
+  productName: string;
+  kategori: string;
+  totalQty: number;
+  condition: ReceiptCondition;
+  expiryDate?: string;
+  note?: string;
+  source: string;
+  crates: TruckCratePayload[];
+}
+
+export interface TruckStatusSnapshot {
+  state: TruckDeliveryState;
+  label: string;
+  cratesInTruck: number;
+  cratesDelivered: number;
+  totalCrates: number;
+  queuedShipments: number;
+  currentProductName: string;
+  currentCondition: ReceiptCondition | null;
+}
+
+export interface StaffStatusSnapshot {
+  id: number;
+  kode: string;
+  nama: string;
+  tim: StaffTeam;
+  timLabel: string;
+  peran: string;
+  warna: string;
+  status: StaffWorkStatus;
+  aktivitas: string;
+  lokasi: string;
+}
+
+export interface StockBatch {
+  qty: number;
+  ageTicks: number;
+  shelfLifeTicks: number;
+  expiryDate?: string;
+}
+
+export interface ProductConfig {
+  id: ProductId;
+  fixtureId: FixtureId;
+  nama: string;
+  namaRak: string;
+  kategori: string;
+  satuan: string;
+  warnaUtama: string;
+  warnaAksen: string;
+  initialGudang: number;
+  initialEtalase: number;
+  maxGudang: number;
+  maxEtalase: number;
+  safetyStockEtalase: number;
+  ropGudang: number;
+  reorderQty: number;
+  shelfLifeTicks: number;
+  expiryDate?: string;
+  damageRate: number;
+  wrongDeliveryRate: number;
+  deskripsi: string;
+  isCustom?: boolean;
+}
+
+export interface NewProductInput {
+  nama: string;
+  kategori: string;
+  satuan: string;
+  stokAwal: number;
+  stokMinimum: number;
+  kapasitasPenyimpanan: number;
+  expiryDate?: string;
+  deskripsi?: string;
+}
+
+export interface InboundReceiptInput {
+  productId: ProductId;
+  qty: number;
+  condition: ReceiptCondition;
+  expiryDate?: string;
+  note?: string;
+  forceOverrideCapacity?: boolean;
+}
+
+export interface InboundRecord {
+  id: number;
+  tick: number;
+  waktuSimulasi: string;
+  tanggal: string;
+  productId: ProductId;
+  productName: string;
+  kategori: string;
+  qty: number;
+  condition: ReceiptCondition;
+  expiryDate?: string;
+  note?: string;
+  status: 'DIPROSES' | 'DITERIMA';
+}
+
+export interface OutboundRecord {
+  id: number;
+  tick: number;
+  waktuSimulasi: string;
+  tanggalWaktu: string;
+  productId: ProductId;
+  productName: string;
+  kategori: string;
+  satuan: string;
+  qty: number;
+  etalaseBefore: number;
+  etalaseAfter: number;
+  note?: string;
+}
+
+export interface ShortageAlert {
+  productId: ProductId;
+  productName: string;
+  neededQty: number;
+  availableQty: number;
+  message: string;
+  tick: number;
+}
+
+export interface WarehouseCapacityInfo {
+  maxCapacity: number;
+  usedUnits: number;
+  availableUnits: number;
+  percentUsed: number;
+  extraRacks: number;
+  nearFull: boolean;
+  full: boolean;
+  expiredCapacity: number;
+  expiredUsed: number;
+  damagedCapacity: number;
+  damagedUsed: number;
+}
+
+export interface ProductState {
+  config: ProductConfig;
+  stokGudang: number;
+  stokEtalase: number;
+  stokKedaluwarsa: number;
+  stokRusak: number;
+  stokNormal: number;
+  stokFisik: number;
+  totalMasukLayak: number;
+  totalMasukRusak: number;
+  totalMasuk: number;
+  totalRestock: number;
+  totalKeluar: number;
+  totalKedaluwarsa: number;
+  totalRusak: number;
+  statusEtalase: StockStatus;
+  statusGudang: StockStatus;
+  batches: StockBatch[];
+  lastRestockSuccessTick: number;
+  lastOutOfStockTick: number;
+  lastExpiredTick: number;
+  lastDamagedTick: number;
+}
+
+export interface AggregateMetrics {
+  totalJenisProduk: number;
+  stokGudang: number;
+  stokEtalase: number;
+  stokKedaluwarsa: number;
+  stokRusak: number;
+  stokNormal: number;
+  stokFisik: number;
+  totalMasukLayak: number;
+  totalMasukRusak: number;
+  totalMasuk: number;
+  totalRestock: number;
+  totalKeluar: number;
+  totalKedaluwarsa: number;
+  totalRusak: number;
+  produkMenipis: number;
+  produkHabis: number;
+}
+
+export interface HistoryPoint {
+  tick: number;
+  label: string;
+  stokGudang: number;
+  stokEtalase: number;
+  stokNormal: number;
+  stokKedaluwarsa: number;
+  stokRusak: number;
+  stokFisik: number;
+  barangMasukTick: number;
+  restockTick: number;
+  barangKeluarTick: number;
+  kedaluwarsaTick: number;
+  rusakTick: number;
+  totalMasukLayak: number;
+  totalMasuk: number;
+  totalRestock: number;
+  totalKeluar: number;
+  totalKedaluwarsa: number;
+  totalRusak: number;
+}
+
+export interface ActivityEntry {
+  id: number;
+  tick: number;
+  waktuSimulasi: string;
+  type: FlowEventType;
+  productId?: ProductId;
+  productName?: string;
+  qty: number;
+  pesan: string;
+}
+
+export interface SimulationEvent {
+  id: number;
+  tick: number;
+  type: FlowEventType;
+  productId?: ProductId;
+  productName?: string;
+  fixtureId?: FixtureId;
+  qty: number;
+  label: string;
+  color: string;
+}
+
+export interface SimulationParameters {
+  autoRestock: boolean;
+  autoDelivery: boolean;
+  expiryMultiplier: number;
+  damageMultiplier: number;
+  wrongDeliveryRate: number;
+  defaultDeliveryQty: number;
+  defaultRestockQty: number;
+}
+
+export interface SimulationSnapshot {
+  tick: number;
+  hari: number;
+  jam: number;
+  periode: TimePeriod;
+  waktuLabel: string;
+  running: boolean;
+  paused: boolean;
+  speed: number;
+  productIds: ProductId[];
+  categories: string[];
+  products: Record<ProductId, ProductState>;
+  aggregate: AggregateMetrics;
+  capacity: WarehouseCapacityInfo;
+  shortageAlerts: ShortageAlert[];
+  outboundHistory: OutboundRecord[];
+  inboundHistory: InboundRecord[];
+  history: HistoryPoint[];
+  logs: ActivityEntry[];
+  params: SimulationParameters;
+  selectedId: SelectableId | null;
+  alertMessage: string | null;
+}
+
+export interface ZoneInfo {
+  id: ZoneId;
+  nama: string;
+  deskripsi: string;
+  warna: string;
+  metricLabel: string;
+}
