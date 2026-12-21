@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { createCardboardTexture, createTruckSideTexture } from './textures';
+import { TRUCK_SIDE_LOADING_ANCHOR } from './layoutCoords';
 
 export interface TruckRig {
   group: THREE.Group;
   rearDoor: THREE.Mesh;
+  sideDoor: THREE.Mesh;
   wheels: THREE.Mesh[];
   cargoCrates: THREE.Mesh[];
 }
@@ -52,13 +54,30 @@ export function buildDeliveryTruck(maxAniso: number): TruckRig {
   cargoBox.receiveShadow = true;
   g.add(cargoBox);
 
-  // Animated rear roll-up door
+  // Rear door remains part of the truck model; unloading uses the side access.
   const rearDoor = new THREE.Mesh(
     new THREE.BoxGeometry(1.9, 1.82, 0.08),
     new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45, metalness: 0.5 })
   );
   rearDoor.position.set(0, 1.72, -2.99);
   g.add(rearDoor);
+
+  const sideOpening = new THREE.Mesh(
+    new THREE.BoxGeometry(0.02, 1.72, 1.92),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82 })
+  );
+  sideOpening.position.set(TRUCK_SIDE_LOADING_ANCHOR.x - 0.038, 1.82, TRUCK_SIDE_LOADING_ANCHOR.z);
+  sideOpening.name = 'truck_side_loading_opening';
+  g.add(sideOpening);
+
+  const sideDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 1.76, 1.96),
+    cargoSideMat
+  );
+  sideDoor.position.set(TRUCK_SIDE_LOADING_ANCHOR.x + 0.01, 1.82, TRUCK_SIDE_LOADING_ANCHOR.z);
+  sideDoor.name = 'truck_side_loading_door';
+  sideDoor.castShadow = true;
+  g.add(sideDoor);
 
   // Truck Cab (+Z front)
   const cab = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.72, 1.65), cabMat);
@@ -118,7 +137,7 @@ export function buildDeliveryTruck(maxAniso: number): TruckRig {
   hit.userData.selectableId = 'delivery_truck';
   g.add(hit);
 
-  // Visible stack of up to 6 cargo crates inside rear of truck box (unloaded 1-by-1)
+  // Visible stack of crates beside the side-loading door (unloaded 1-by-1)
   const crateTex = createCardboardTexture(maxAniso);
   const cargoCrates: THREE.Mesh[] = [];
   const crateGeo = new THREE.BoxGeometry(0.58, 0.46, 0.56);
@@ -127,14 +146,14 @@ export function buildDeliveryTruck(maxAniso: number): TruckRig {
     const col = i % 2;
     const row = Math.floor(i / 2);
     const c = new THREE.Mesh(crateGeo, crateMat);
-    c.position.set(col === 0 ? -0.36 : 0.36, 1.0 + row * 0.48, -2.42);
+    c.position.set(col === 0 ? -0.36 : 0.36, 1.0 + row * 0.48, TRUCK_SIDE_LOADING_ANCHOR.z);
     c.castShadow = true;
     c.visible = false;
     g.add(c);
     cargoCrates.push(c);
   }
 
-  return { group: g, rearDoor, wheels, cargoCrates };
+  return { group: g, rearDoor, sideDoor, wheels, cargoCrates };
 }
 
 /**

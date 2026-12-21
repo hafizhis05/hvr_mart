@@ -8,22 +8,26 @@ import {
   SimulationSnapshot,
   StaffStatusSnapshot,
   StaffTeam,
+  StockLocation,
   TruckStatusSnapshot,
   ZoneId,
 } from '../types/inventory';
-import { FIXTURE_LABELS, ZONE_CATALOG } from '../simulation/productCatalog';
+import { FIXTURE_LABELS, FIXTURE_TO_DEFAULT_PRODUCT, ZONE_CATALOG } from '../simulation/productCatalog';
 import { SimulationStore } from '../store/simulationStore';
 import { HvrMartScene, ProjectedLabel } from '../scene/hvrScene';
+import { CASHIER_PROFILE } from '../simulation/staffCatalog';
 import {
   drawFlowTotalsBarChart,
   drawProductComparisonChart,
   drawStockLineChart,
 } from '../charts/stockCharts';
 
+const HVR_LOGO_URL = new URL('../../logo/logo.png', import.meta.url).href;
+
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: string }> = [
   { id: 'dashboard', label: 'Dashboard', icon: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>' },
   { id: 'visualisasi', label: 'Simulasi 3D', icon: '<path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path d="M3 7l9 5 9-5"/><path d="M12 22V12"/>' },
-  { id: 'karyawan', label: 'Karyawan (3)', icon: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 014-4h4a4 4 0 014 4v2"/><circle cx="17" cy="8" r="2.5"/><path d="M18 14a3 3 0 013 3v3"/>' },
+  { id: 'karyawan', label: 'Karyawan (4)', icon: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 014-4h4a4 4 0 014 4v2"/><circle cx="17" cy="8" r="2.5"/><path d="M18 14a3 3 0 013 3v3"/>' },
   { id: 'persediaan', label: 'Data Persediaan', icon: '<path d="M3 6h18M3 12h18M3 18h18"/>' },
   { id: 'barang_keluar', label: 'Barang Keluar (Kasir)', icon: '<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M12 11v6M9 14l3 3 3-3"/>' },
   { id: 'stock_flow', label: 'Stock and Flow', icon: '<rect x="3" y="4" width="6" height="6" rx="1"/><rect x="15" y="14" width="6" height="6" rx="1"/><path d="M9 7h4a2 2 0 012 2v5"/><path d="M13 12l2 2 2-2"/>' },
@@ -37,6 +41,7 @@ const CAMERA_BUTTONS: Array<{ id: CameraPreset; label: string }> = [
   { id: 'atas', label: 'Atas' },
   { id: 'interior', label: 'Interior' },
   { id: 'gudang', label: 'Gudang' },
+  { id: 'kasir', label: 'Kasir' },
   { id: 'depan_truk', label: 'Truk' },
   { id: 'reset', label: 'Reset' },
 ];
@@ -56,6 +61,7 @@ const TEAM_META: Array<{ id: StaffTeam; label: string; color: string }> = [
   { id: 'PENERIMAAN', label: 'K1 · Penerimaan', color: '#2563eb' },
   { id: 'RESTOCK', label: 'K2 · Restock', color: '#15803d' },
   { id: 'QC', label: 'K3 · Cek Expired & Rusak', color: '#ea580c' },
+  { id: 'KASIR', label: 'K4 · Kasir', color: '#15803d' },
 ];
 
 function fmtIdNum(n: number): string {
@@ -91,7 +97,7 @@ export class AppUI {
   private inventoryCategory = 'ALL';
   private latestSnap: SimulationSnapshot;
   private isDraggingParam = false;
-  private exportStatusText = '';
+  private advancedSettingsOpen = false;
   private outboundFeedback: { ok: boolean; msg: string } | null = null;
   private capacityFeedback: { ok: boolean; msg: string } | null = null;
   private productFeedback: { ok: boolean; msg: string } | null = null;
@@ -176,10 +182,10 @@ export class AppUI {
       <div class="app-shell">
         <header class="app-header">
           <div class="header-brand">
-            <span class="brand-mark">HVR</span>
+            <img class="brand-mark" src="${HVR_LOGO_URL}" alt="Logo HVR Mart" />
             <div class="brand-text-wrap">
               <span class="brand-title">HVR MART</span>
-              <span class="brand-subtitle">Pemodelan Stock and Flow Pengelolaan Persediaan Barang · System Dynamics</span>
+              <span class="brand-subtitle">Stock &amp; Flow · System Dynamics</span>
             </div>
           </div>
           <div class="header-right">
@@ -213,8 +219,8 @@ export class AppUI {
             </nav>
 
             <div class="sidebar-footer-note">
-              <strong>Data Simulasi · localStorage</strong><br/>
-              3 karyawan aktif. Stok gudang bertambah setelah kardus diletakkan K1; barang keluar dicatat manual di menu Kasir.
+              <strong>Data simulasi tersimpan lokal.</strong><br/>
+              Stok masuk tercatat setelah proses bongkar K1 selesai.
             </div>
           </aside>
 
@@ -226,7 +232,7 @@ export class AppUI {
 
                 <div class="viewport-badge">
                   <strong>Miniatur 3D HVR Mart</strong>
-                  <span> · 3 Karyawan · Klik rak / zona gudang</span>
+                  <span> · 4 Karyawan Operasional · Klik rak / zona gudang</span>
                 </div>
 
                 <div id="truck-status-badge" class="truck-status-badge" aria-live="polite"></div>
@@ -393,19 +399,19 @@ export class AppUI {
     });
 
     (this.root.querySelector('#btn-act-masuk') as HTMLButtonElement).addEventListener('click', () =>
-      this.openInboundModal()
+      this.openInboundModal(this.getSelectedProductId())
     );
     (this.root.querySelector('#btn-act-restock') as HTMLButtonElement).addEventListener('click', () =>
-      this.store.triggerRestock()
+      this.openStockActionModal('restock', this.getSelectedProductId())
     );
     (this.root.querySelector('#btn-act-keluar') as HTMLButtonElement).addEventListener('click', () =>
       this.switchSection('barang_keluar')
     );
     (this.root.querySelector('#btn-act-exp') as HTMLButtonElement).addEventListener('click', () =>
-      this.store.triggerKedaluwarsa()
+      this.openStockActionModal('expired', this.getSelectedProductId())
     );
     (this.root.querySelector('#btn-act-rusak') as HTMLButtonElement).addEventListener('click', () =>
-      this.store.triggerRusak()
+      this.openStockActionModal('damaged', this.getSelectedProductId())
     );
 
     this.modalHostEl.addEventListener('click', (e) => {
@@ -453,6 +459,31 @@ export class AppUI {
     this.modalHostEl.innerHTML = '';
   }
 
+  private getSelectedProductId(): ProductId | undefined {
+    const selectedId = this.latestSnap.selectedId;
+    return selectedId && selectedId in FIXTURE_TO_DEFAULT_PRODUCT
+      ? FIXTURE_TO_DEFAULT_PRODUCT[selectedId as FixtureId]
+      : undefined;
+  }
+
+  private showModalFeedback(title: string, message: string, ok: boolean): void {
+    this.modalHostEl.innerHTML = `
+      <div class="modal-card">
+        <div class="modal-head">
+          <div class="modal-title">${escapeHtml(title)}</div>
+          <button type="button" class="inspector-close" id="feedback-close" aria-label="Tutup">×</button>
+        </div>
+        <div class="${ok ? 'form-success' : 'form-error'}" role="status">${escapeHtml(message)}</div>
+        <div class="modal-actions">
+          <button type="button" class="btn-green" id="feedback-done">Selesai</button>
+        </div>
+      </div>
+    `;
+    this.modalHostEl.classList.remove('hidden');
+    this.modalHostEl.querySelector('#feedback-close')?.addEventListener('click', () => this.closeModal());
+    this.modalHostEl.querySelector('#feedback-done')?.addEventListener('click', () => this.closeModal());
+  }
+
   /**
    * 1. MODAL: PENERIMAAN BARANG DARI TRUK
    */
@@ -498,7 +529,7 @@ export class AppUI {
             </label>
             <label class="field-group">
               <span>Jumlah Barang Diterima (<span id="in-unit">${escapeHtml(defaultProd.config.satuan)}</span>)</span>
-              <input type="number" id="in-qty" min="1" max="5000" value="24" required />
+              <input type="number" id="in-qty" min="1" max="5000" step="1" value="24" required />
             </label>
           </div>
 
@@ -592,6 +623,163 @@ export class AppUI {
         this.switchSection('dashboard');
       }
       this.updateTruckBadge();
+      const order = res.order!;
+      const receivedProduct = this.latestSnap.products[order.productId];
+      this.showModalFeedback(
+        'Penerimaan Dijadwalkan',
+        `${order.totalQty} ${receivedProduct?.config.satuan ?? 'unit'} ${order.productName} masuk antrean truk. Stok gudang diperbarui setelah truk tiba dan proses bongkar K1 selesai${this.latestSnap.paused ? '; tekan Mulai Simulasi agar proses berjalan' : ''}.`,
+        true
+      );
+    });
+  }
+
+  private openStockActionModal(
+    action: 'restock' | 'expired' | 'damaged',
+    preselectedId?: ProductId
+  ): void {
+    const snap = this.latestSnap;
+    const initialId = preselectedId && snap.products[preselectedId] ? preselectedId : snap.productIds[0];
+    const initialProduct = snap.products[initialId];
+    const initialLocation: StockLocation =
+      action !== 'restock' && initialProduct.stokEtalase === 0 ? 'gudang' : 'etalase';
+    const title =
+      action === 'restock' ? 'Restock Gudang ke Etalase' : action === 'expired' ? 'Catat Barang Kedaluwarsa' : 'Catat Barang Rusak';
+    const getAvailable = (productId: ProductId, location: StockLocation): number => {
+      const product = this.latestSnap.products[productId];
+      if (!product) return 0;
+      if (action === 'restock') {
+        return Math.min(product.stokGudang, Math.max(0, product.config.maxEtalase - product.stokEtalase));
+      }
+      return location === 'gudang' ? product.stokGudang : product.stokEtalase;
+    };
+
+    this.modalHostEl.innerHTML = `
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <div class="modal-title">${title}</div>
+            <div class="section-meta">${
+              action === 'restock'
+                ? 'Perpindahan internal; total persediaan tetap.'
+                : 'Pilih lokasi stok asal. Barang tidak layak dikeluarkan dari stok normal.'
+            }</div>
+          </div>
+          <button type="button" class="inspector-close" id="m-close" aria-label="Tutup">×</button>
+        </div>
+        <form id="stock-action-form" class="modal-form">
+          <label class="field-group">
+            <span>Pilih Produk</span>
+            <select id="stock-action-product" required>
+              ${snap.productIds
+                .map((id) => {
+                  const product = snap.products[id];
+                  return `<option value="${escapeHtml(id)}" ${id === initialId ? 'selected' : ''}>${escapeHtml(product.config.nama)} · Gudang ${product.stokGudang} · Etalase ${product.stokEtalase}</option>`;
+                })
+                .join('')}
+            </select>
+          </label>
+          ${
+            action === 'restock'
+              ? '<div class="modal-cap-note">Sumber: Gudang Stok Normal · Tujuan: Etalase Normal</div>'
+              : `<label class="field-group">
+                  <span>Lokasi Stok Asal</span>
+                  <select id="stock-action-location">
+                    <option value="etalase" ${initialLocation === 'etalase' ? 'selected' : ''}>Etalase Normal</option>
+                    <option value="gudang" ${initialLocation === 'gudang' ? 'selected' : ''}>Gudang Stok Normal</option>
+                  </select>
+                </label>`
+          }
+          <label class="field-group">
+            <span>Jumlah (<span id="stock-action-unit">${escapeHtml(initialProduct.config.satuan)}</span>)</span>
+            <input type="number" id="stock-action-qty" min="1" step="1" value="${action === 'restock' ? Math.max(1, Math.min(snap.params.defaultRestockQty, getAvailable(initialId, 'gudang'))) : 1}" required />
+          </label>
+          <div id="stock-action-preview" class="modal-cap-note mono"></div>
+          <div id="stock-action-feedback" class="form-error hidden" role="alert"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" id="m-cancel">Batal</button>
+            <button type="submit" class="btn-green">Konfirmasi</button>
+          </div>
+        </form>
+      </div>
+    `;
+    this.modalHostEl.classList.remove('hidden');
+
+    const productSelect = this.modalHostEl.querySelector('#stock-action-product') as HTMLSelectElement;
+    const locationSelect = this.modalHostEl.querySelector('#stock-action-location') as HTMLSelectElement | null;
+    const quantityInput = this.modalHostEl.querySelector('#stock-action-qty') as HTMLInputElement;
+    const unitLabel = this.modalHostEl.querySelector('#stock-action-unit') as HTMLElement;
+    const preview = this.modalHostEl.querySelector('#stock-action-preview') as HTMLElement;
+    const feedback = this.modalHostEl.querySelector('#stock-action-feedback') as HTMLElement;
+    const form = this.modalHostEl.querySelector('#stock-action-form') as HTMLFormElement;
+
+    const updatePreview = (): void => {
+      const product = this.latestSnap.products[productSelect.value];
+      if (!product) return;
+      const location = (locationSelect?.value || 'gudang') as StockLocation;
+      const available = getAvailable(productSelect.value, location);
+      const qty = Number(quantityInput.value);
+      const valid = Number.isSafeInteger(qty) && qty > 0 && qty <= available;
+      quantityInput.max = String(available);
+      unitLabel.textContent = product.config.satuan;
+      preview.className = `modal-cap-note mono ${valid ? '' : 'cap-danger'}`;
+      if (action === 'restock') {
+        preview.textContent = `Gudang ${product.stokGudang} → ${product.stokGudang - (valid ? qty : 0)} · Etalase ${product.stokEtalase} → ${product.stokEtalase + (valid ? qty : 0)} · Total ${product.stokNormal} (tetap)`;
+      } else {
+        const sourceStock = location === 'gudang' ? product.stokGudang : product.stokEtalase;
+        preview.textContent = `${location === 'gudang' ? 'Gudang' : 'Etalase'} ${sourceStock} → ${sourceStock - (valid ? qty : 0)} · ${action === 'expired' ? 'Kedaluwarsa' : 'Rusak'} +${valid ? qty : 0} · Stok layak ${product.stokNormal - (valid ? qty : 0)}`;
+      }
+      feedback.classList.add('hidden');
+    };
+
+    this.modalHostEl.querySelector('#m-close')?.addEventListener('click', () => this.closeModal());
+    this.modalHostEl.querySelector('#m-cancel')?.addEventListener('click', () => this.closeModal());
+    productSelect.addEventListener('change', updatePreview);
+    locationSelect?.addEventListener('change', updatePreview);
+    quantityInput.addEventListener('input', updatePreview);
+    quantityInput.addEventListener('invalid', () => {
+      const product = this.latestSnap.products[productSelect.value];
+      const location = (locationSelect?.value || 'gudang') as StockLocation;
+      const qty = Number(quantityInput.value);
+      let message = 'Jumlah harus berupa bilangan bulat lebih dari 0.';
+      if (product && Number.isSafeInteger(qty) && qty > 0) {
+        if (action === 'restock' && qty > product.stokGudang) {
+          message = `Stok gudang ${product.config.nama} tidak cukup. Tersedia ${product.stokGudang} ${product.config.satuan}.`;
+        } else if (action === 'restock' && qty > product.config.maxEtalase - product.stokEtalase) {
+          const room = Math.max(0, product.config.maxEtalase - product.stokEtalase);
+          message = `Kapasitas etalase ${product.config.nama} tidak cukup. Ruang tersedia ${room} ${product.config.satuan}.`;
+        } else if (action !== 'restock' && qty > getAvailable(productSelect.value, location)) {
+          message = `Stok ${location} ${product.config.nama} tidak cukup.`;
+        }
+      }
+      feedback.textContent = message;
+      feedback.classList.remove('hidden');
+    });
+    updatePreview();
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const productId = productSelect.value;
+      const qty = Number(quantityInput.value);
+      const location = (locationSelect?.value || 'gudang') as StockLocation;
+      const result =
+        action === 'restock'
+          ? this.store.triggerRestock(productId, qty)
+          : action === 'expired'
+            ? this.store.triggerKedaluwarsa(productId, qty, location)
+            : this.store.triggerRusak(productId, qty, location);
+
+      if (!result.ok) {
+        feedback.textContent = result.error || 'Aksi persediaan ditolak.';
+        feedback.classList.remove('hidden');
+        return;
+      }
+
+      const updated = this.latestSnap.products[productId];
+      const message =
+        action === 'restock'
+          ? `${result.qty} ${updated.config.satuan} ${updated.config.nama} dipindahkan. Gudang ${updated.stokGudang}, etalase ${updated.stokEtalase}, total layak ${updated.stokNormal}.`
+          : `${result.qty} ${updated.config.satuan} ${updated.config.nama} dari ${location === 'gudang' ? 'Gudang' : 'Etalase'} berhasil dicatat sebagai ${action === 'expired' ? 'kedaluwarsa' : 'rusak'}. Stok layak ${updated.stokNormal}; data dan riwayat telah diperbarui.`;
+      this.showModalFeedback('Aksi Persediaan Berhasil', message, true);
     });
   }
 
@@ -910,7 +1098,7 @@ export class AppUI {
         </div>
       </div>
 
-      <div class="team-strip" aria-label="Ringkasan Aktivitas 3 Karyawan">
+      <div class="team-strip" aria-label="Ringkasan Aktivitas 4 Karyawan">
         ${teamSummary}
       </div>
     `;
@@ -1005,7 +1193,7 @@ export class AppUI {
         b.addEventListener('click', () => this.openInboundModal((b as HTMLElement).dataset.insIn!))
       );
       this.inspectorEl.querySelectorAll('[data-ins-rs]').forEach((b) =>
-        b.addEventListener('click', () => this.store.triggerRestock((b as HTMLElement).dataset.insRs!))
+        b.addEventListener('click', () => this.openStockActionModal('restock', (b as HTMLElement).dataset.insRs!))
       );
       return;
     }
@@ -1043,6 +1231,7 @@ export class AppUI {
   }
 
   private statusBadgeClass(st: StaffStatusSnapshot['status']): string {
+    if (st === 'Menunggu' || st === 'Petugas kasir belum tersedia') return 'st-wait';
     if (st === 'Menunggu truk') return 'st-wait';
     if (st === 'Membawa barang') return 'st-carry';
     if (st === 'Memeriksa produk') return 'st-check';
@@ -1060,8 +1249,8 @@ export class AppUI {
       this.pagePanelEl.innerHTML = `
         <div class="page-header">
           <div>
-            <div class="page-title">Aktivitas 3 Karyawan Operasional</div>
-            <div class="page-sub">K1 Penerimaan Barang · K2 Restock Rak · K3 Pemeriksaan Kedaluwarsa &amp; Rusak</div>
+            <div class="page-title">Aktivitas 4 Karyawan Operasional</div>
+            <div class="page-sub">K1 Penerimaan Barang · K2 Restock Rak · K3 Pemeriksaan Kedaluwarsa &amp; Rusak · K4 Kasir</div>
           </div>
         </div>
         <div class="staff-grid">
@@ -1269,9 +1458,9 @@ export class AppUI {
           const act = (el as HTMLElement).dataset.pAct;
           const pid = (el as HTMLElement).dataset.pid!;
           if (act === 'masuk') this.openInboundModal(pid);
-          else if (act === 'restock') this.store.triggerRestock(pid);
-          else if (act === 'exp') this.store.triggerKedaluwarsa(pid, 1);
-          else if (act === 'rusak') this.store.triggerRusak(pid, 1);
+          else if (act === 'restock') this.openStockActionModal('restock', pid);
+          else if (act === 'exp') this.openStockActionModal('expired', pid);
+          else if (act === 'rusak') this.openStockActionModal('damaged', pid);
         });
       });
       return;
@@ -1288,17 +1477,17 @@ export class AppUI {
       this.pagePanelEl.innerHTML = `
         <div class="page-header">
           <div>
-            <div class="page-title">Pencatatan Barang Keluar (Kasir — Flow Out)</div>
-            <div class="page-sub">Pencatatan manual stok etalase keluar tanpa pembayaran, uang, struk, diskon, atau transaksi pelanggan</div>
+            <div class="page-title">Transaksi Penjualan (Kasir — Flow Out)</div>
+            <div class="page-sub">Mencatat barang terjual, petugas kasir, dan perubahan stok etalase; nominal pembayaran tidak dicatat.</div>
           </div>
           <div class="header-status mono val-sales">Total Keluar: ${fmtIdNum(agg.totalKeluar)} unit</div>
         </div>
 
         <div class="grid-2">
           <div class="card-white">
-            <div class="card-title">Formulir Pencatatan Barang Keluar</div>
+            <div class="card-title">Formulir Transaksi Penjualan</div>
             <div class="section-meta" style="margin-bottom:10px">
-              Hanya mengurangi <strong>Stok Normal Etalase</strong>. Tidak mengubah stok gudang, barang kedaluwarsa, atau barang rusak.
+              Kasir bertugas: <strong>${escapeHtml(CASHIER_PROFILE?.nama || 'Petugas kasir belum tersedia')}</strong>. Transaksi hanya mengurangi <strong>Stok Normal Etalase</strong>.
             </div>
             <form id="form-outbound" class="modal-form">
               <label class="field-group">
@@ -1315,7 +1504,7 @@ export class AppUI {
 
               <div class="field-row-2">
                 <label class="field-group">
-                  <span>Jumlah Barang Keluar (<span id="out-unit">${escapeHtml(selectedProd?.config.satuan || 'unit')}</span>)</span>
+                  <span>Jumlah Terjual (<span id="out-unit">${escapeHtml(selectedProd?.config.satuan || 'unit')}</span>)</span>
                   <input type="number" id="out-qty" min="1" value="5" required />
                 </label>
                 <label class="field-group">
@@ -1325,29 +1514,30 @@ export class AppUI {
               </div>
 
               <label class="field-group">
-                <span>Keterangan (Opsional)</span>
-                <input type="text" id="out-note" placeholder="Contoh: Pengambilan barang etalase shift pagi" />
+                <span>Keterangan Transaksi (Opsional)</span>
+                <input type="text" id="out-note" placeholder="Catatan transaksi" />
               </label>
 
               <div id="out-preview" class="modal-cap-note mono">
                 Stok etalase saat ini: ${selectedProd?.stokEtalase ?? 0} → setelah dicatat: ${Math.max(0, (selectedProd?.stokEtalase ?? 0) - 5)}
               </div>
 
+              ${!CASHIER_PROFILE?.nama.trim() ? '<div class="form-error">Petugas kasir belum tersedia. Transaksi penjualan tidak dapat diproses.</div>' : ''}
               ${this.outboundFeedback ? `<div class="${this.outboundFeedback.ok ? 'form-success' : 'form-error'}">${escapeHtml(this.outboundFeedback.msg)}</div>` : ''}
 
-              <button type="submit" class="btn-green">Konfirmasi Barang Keluar</button>
+              <button type="submit" class="btn-green" ${CASHIER_PROFILE?.nama.trim() ? '' : 'disabled'}>Konfirmasi Transaksi Penjualan</button>
             </form>
           </div>
 
           <div class="card-white">
-            <div class="card-title">Ringkasan Barang Keluar per Produk</div>
+            <div class="card-title">Ringkasan Barang Terjual per Produk</div>
             <div class="kpi-row-2" style="margin:8px 0 12px">
               <div class="inspector-stat">
                 <div class="kpi-label">Total Barang Keluar</div>
                 <div class="mono val-sales" style="font-size:20px;font-weight:700">${fmtIdNum(agg.totalKeluar)} unit</div>
               </div>
               <div class="inspector-stat">
-                <div class="kpi-label">Jumlah Pencatatan</div>
+                <div class="kpi-label">Jumlah Transaksi</div>
                 <div class="mono" style="font-size:20px;font-weight:700">${snap.outboundHistory.length} entri</div>
               </div>
             </div>
@@ -1373,7 +1563,7 @@ export class AppUI {
         </div>
 
         <div class="card-white">
-          <div class="card-title">Riwayat Pencatatan Barang Keluar</div>
+          <div class="card-title">Riwayat Transaksi Penjualan</div>
           <div class="table-scroll">
             <table class="inv-table">
               <thead>
@@ -1384,13 +1574,14 @@ export class AppUI {
                   <th class="num-col">Jumlah</th>
                   <th class="num-col">Etalase Sebelum</th>
                   <th class="num-col">Etalase Sesudah</th>
+                  <th>Kasir</th>
                   <th>Keterangan</th>
                 </tr>
               </thead>
               <tbody>
                 ${
                   snap.outboundHistory.length === 0
-                    ? '<tr><td colspan="7" class="section-meta">Belum ada riwayat barang keluar.</td></tr>'
+                    ? '<tr><td colspan="8" class="section-meta">Belum ada riwayat transaksi penjualan.</td></tr>'
                     : snap.outboundHistory
                         .slice(0, 50)
                         .map(
@@ -1401,6 +1592,7 @@ export class AppUI {
                             <td class="num-col val-sales" style="font-weight:700">-${r.qty} ${escapeHtml(r.satuan)}</td>
                             <td class="num-col">${r.etalaseBefore}</td>
                             <td class="num-col" style="font-weight:700">${r.etalaseAfter}</td>
+                            <td>${escapeHtml(r.cashierName || 'Tidak tercatat')}</td>
                             <td>${escapeHtml(r.note || '-')}</td>
                           </tr>`
                         )
@@ -1440,12 +1632,12 @@ export class AppUI {
         const note = (this.pagePanelEl.querySelector('#out-note') as HTMLInputElement).value;
         const res = this.store.recordOutbound(pid, qty, dt, note);
         if (!res.ok) {
-          this.outboundFeedback = { ok: false, msg: res.error || 'Pencatatan ditolak.' };
+          this.outboundFeedback = { ok: false, msg: res.error || 'Transaksi ditolak.' };
         } else {
           const r = res.record!;
           this.outboundFeedback = {
             ok: true,
-            msg: `Berhasil mencatat ${r.qty} ${r.satuan} ${r.productName} keluar. Etalase: ${r.etalaseBefore} → ${r.etalaseAfter} (stok gudang tidak berubah).`,
+            msg: `Transaksi oleh ${r.cashierName} berhasil: ${r.qty} ${r.satuan} ${r.productName}. Etalase: ${r.etalaseBefore} → ${r.etalaseAfter}.`,
           };
         }
         this.renderPageContent(this.latestSnap);
@@ -1736,7 +1928,7 @@ export class AppUI {
         <div class="page-header">
           <div>
             <div class="page-title">Informasi Sistem</div>
-            <div class="page-sub">Konsep penelitian, kapasitas gudang, penyimpanan lokal, dan ekspor GLB</div>
+            <div class="page-sub">Konsep simulasi, penyimpanan lokal, dan pengaturan visual 3D</div>
           </div>
         </div>
         <div class="grid-2">
@@ -1746,12 +1938,13 @@ export class AppUI {
               <strong>"Pemodelan Stock and Flow Pengelolaan Persediaan Barang pada Toko HVR Mart Menggunakan Pendekatan System Dynamics."</strong>
             </p>
             <p class="section-meta" style="margin-top:8px">
-              Mendukung <strong>${agg.totalJenisProduk} jenis produk</strong> dinamis, penambahan produk baru, formulir <strong>Penerimaan Barang dari Truk</strong>, kapasitas gudang bertingkat (${fmtIdNum(cap.maxCapacity)} unit), serta modul <strong>Pencatatan Barang Keluar (Kasir)</strong> sebagai <em>Flow Out</em> manual tanpa pembayaran/uang/struk.
+              Mendukung <strong>${agg.totalJenisProduk} jenis produk</strong> dinamis, penambahan produk baru, formulir <strong>Penerimaan Barang dari Truk</strong>, kapasitas gudang bertingkat (${fmtIdNum(cap.maxCapacity)} unit), serta pencatatan <strong>Transaksi Penjualan oleh Kasir</strong> sebagai <em>Flow Out</em> persediaan.
             </p>
           </div>
           <div class="card-white">
-            <div class="card-title">Pengaturan Visual 3D, Ekspor &amp; Reset</div>
-            <div class="option-row" style="margin-top:10px">
+            <div class="card-title">Visualisasi 3D</div>
+            <div class="section-meta">Pilih informasi yang ingin ditampilkan pada simulasi.</div>
+            <div class="option-row visual-options">
               <label class="param-check" style="margin-top:0">
                 <input type="checkbox" id="opt-arrows" ${this.showArrows ? 'checked' : ''} />
                 <span>Panah Aliran 3D</span>
@@ -1761,19 +1954,22 @@ export class AppUI {
                 <span>Label Zona Gudang</span>
               </label>
             </div>
-            <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" id="btn-export-glb" class="btn-green">Unduh Model 3D (.glb)</button>
-              <button type="button" id="btn-info-reset" class="btn-danger">Reset Data Simulasi</button>
-            </div>
-            ${this.exportStatusText ? `<div class="section-meta" style="margin-top:6px">${escapeHtml(this.exportStatusText)}</div>` : ''}
+            <details class="advanced-settings" ${this.advancedSettingsOpen ? 'open' : ''}>
+              <summary>Pengaturan lanjutan</summary>
+              <div class="advanced-settings-content">
+                <p class="section-meta">Reset akan mengembalikan data simulasi ke kondisi awal.</p>
+                <button type="button" id="btn-info-reset" class="btn-danger">Reset Data Simulasi</button>
+              </div>
+            </details>
           </div>
         </div>
         <div class="card-white">
-          <div class="card-title">Identitas 3 Karyawan Operasional</div>
-          <div class="grid-3" style="margin-top:10px">
+          <div class="card-title">Identitas 4 Karyawan Operasional</div>
+          <div class="staff-grid" style="margin-top:10px">
             <div class="inspector-stat"><strong class="val-inbound">Biru — K1 Budi (Penerimaan)</strong><div class="section-meta">Menunggu truk tiba &amp; pintu terbuka, membongkar kardus satu per satu ke Area Penerimaan.</div></div>
             <div class="inspector-stat"><strong class="val-green">Hijau — K2 Andi (Restock)</strong><div class="section-meta">Memeriksa rak kosong/menipis &amp; mengisi ulang dari Gudang Stok Normal.</div></div>
             <div class="inspector-stat"><strong class="val-expired">Oranye — K3 Sari (QC)</strong><div class="section-meta">Memeriksa kedaluwarsa, kerusakan &amp; salah kirim lalu memisahkan ke rak khusus.</div></div>
+            <div class="inspector-stat"><strong class="val-green">Hijau — K4 ${escapeHtml(CASHIER_PROFILE?.nama || 'Kasir belum ditetapkan')} (Kasir)</strong><div class="section-meta">Melayani transaksi penjualan dan mencatat barang keluar di Area Kasir / Checkout.</div></div>
           </div>
         </div>
       `;
@@ -1786,18 +1982,10 @@ export class AppUI {
         this.showZoneLabels = (e.target as HTMLInputElement).checked;
         this.scene?.setZoneLabelsVisible(this.showZoneLabels);
       });
-      this.pagePanelEl.querySelector('#btn-info-reset')?.addEventListener('click', () => this.openResetConfirmModal());
-      this.pagePanelEl.querySelector('#btn-export-glb')?.addEventListener('click', async () => {
-        this.exportStatusText = 'Menyiapkan file .glb...';
-        this.renderPageContent(this.latestSnap);
-        try {
-          await this.scene?.exportGLB();
-          this.exportStatusText = 'Berhasil mengunduh hvr-mart-stock-flow.glb.';
-        } catch {
-          this.exportStatusText = 'Ekspor GLB tidak tersedia pada konteks WebGL ini.';
-        }
-        this.renderPageContent(this.latestSnap);
+      this.pagePanelEl.querySelector<HTMLDetailsElement>('.advanced-settings')?.addEventListener('toggle', (e) => {
+        this.advancedSettingsOpen = (e.currentTarget as HTMLDetailsElement).open;
       });
+      this.pagePanelEl.querySelector('#btn-info-reset')?.addEventListener('click', () => this.openResetConfirmModal());
     }
   }
 

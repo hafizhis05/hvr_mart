@@ -174,13 +174,13 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   parkingApron.receiveShadow = true;
   group.add(parkingApron);
 
-  // Dedicated truck ingress/egress road connected to Receiving Dock (+X side)
-  const truckRoadNS = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.045, 36.5), asphaltMat);
-  truckRoadNS.position.set(13.1, 0.005, 1.5);
+  // Straight truck lane beside the Receiving Dock (+X side).
+  const truckRoadNS = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.045, 42.5), asphaltMat);
+  truckRoadNS.position.set(13.1, 0.005, 0.25);
   truckRoadNS.receiveShadow = true;
   group.add(truckRoadNS);
 
-  // Rear egress lane turning West behind the building
+  // Existing cross-road behind the building remains available to other site traffic.
   const truckRoadEW = new THREE.Mesh(new THREE.BoxGeometry(38.0, 0.045, 4.4), asphaltMat);
   truckRoadEW.position.set(-3.8, 0.005, -16.5);
   truckRoadEW.receiveShadow = true;
@@ -216,7 +216,7 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
     group.add(dash);
   }
   // Truck lane directional center dashes
-  for (let z = -14; z <= 16; z += 3.6) {
+  for (let z = -17.6; z <= 16; z += 3.6) {
     const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 1.8), yellowLineMat);
     dash.rotation.x = -Math.PI / 2;
     dash.position.set(13.1, 0.032, z);
@@ -244,8 +244,8 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   sidewalk.receiveShadow = true;
   group.add(sidewalk);
 
-  // Clean HVR green entrance mat ramp
-  const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.9), new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.72 }));
+  // Brand-blue entrance ramp
+  const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.9), new THREE.MeshStandardMaterial({ color: 0x2861c5, roughness: 0.72 }));
   ramp.position.set(0, 0.062, 6.25);
   group.add(ramp);
 
@@ -327,9 +327,9 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   warehouseFloor.receiveShadow = true;
   group.add(warehouseFloor);
 
-  // 3. Cutaway Architectural Walls (Clean White + HVR Mart Green)
+  // 3. Cutaway Architectural Walls (Clean White + HVR Blue)
   const wallExtMat = new THREE.MeshStandardMaterial({ color: 0xfafcfa, roughness: 0.72 });
-  const wallTrimMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.46, metalness: 0.08 });
+  const wallTrimMat = new THREE.MeshStandardMaterial({ color: 0x2861c5, roughness: 0.46, metalness: 0.08 });
   const warehouseWallMat = new THREE.MeshStandardMaterial({ color: 0xe7eeea, roughness: 0.8 });
   const h = BUILDING.wallHeight;
   const wallT = 0.26;
@@ -391,8 +391,8 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
     metalness: 0.08,
     depthWrite: false,
   });
-  const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.48, metalness: 0.15 });
-  const accentStripMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.45 });
+  const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x1d4e9e, roughness: 0.48, metalness: 0.15 });
+  const accentStripMat = new THREE.MeshStandardMaterial({ color: 0xff8a00, roughness: 0.45 });
 
   [-1, 1].forEach((side) => {
     const cx = side * (doorHalfW + partW / 2);
@@ -583,7 +583,7 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   // Dock safety awning
   const dockAwning = new THREE.Mesh(
     new THREE.BoxGeometry(2.4, 0.12, 4.3),
-    new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.46 })
+    new THREE.MeshStandardMaterial({ color: 0x2861c5, roughness: 0.46 })
   );
   dockAwning.position.set(BUILDING.maxX + 1.2, 3.05, -4.2);
   group.add(dockAwning);
@@ -634,7 +634,7 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
 
   // 5. Enlarged Heavy-Duty 4-Tier Warehouse Storage Racks + Expandable Extra Racks
   const rackSteelMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.42, metalness: 0.42 });
-  const rackBeamMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.48 });
+  const rackBeamMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.48, metalness: 0.18 });
   const rackCoords = [
     { x: -3.2, z: -5.95 },
     { x: -0.1, z: -5.95 },

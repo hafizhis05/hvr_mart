@@ -26,6 +26,8 @@ export type TimePeriod = 'Pagi' | 'Siang' | 'Sore' | 'Malam';
 
 export type ReceiptCondition = 'NORMAL' | 'RUSAK' | 'SALAH_KIRIM';
 
+export type StockLocation = 'gudang' | 'etalase';
+
 export type FlowEventType =
   | 'BARANG_MASUK'
   | 'RESTOCK'
@@ -50,17 +52,19 @@ export type NavSection =
   | 'riwayat'
   | 'informasi';
 
-export type CameraPreset = 'isometrik' | 'atas' | 'depan_truk' | 'interior' | 'gudang' | 'reset';
+export type CameraPreset = 'isometrik' | 'atas' | 'depan_truk' | 'interior' | 'gudang' | 'kasir' | 'reset';
 
-export type StaffTeam = 'PENERIMAAN' | 'RESTOCK' | 'QC';
+export type StaffTeam = 'PENERIMAAN' | 'RESTOCK' | 'QC' | 'KASIR';
 
 export type StaffWorkStatus =
+  | 'Menunggu'
   | 'Menunggu truk'
   | 'Menunggu tugas'
   | 'Sedang bekerja'
   | 'Membawa barang'
   | 'Memeriksa produk'
-  | 'Menyelesaikan tugas';
+  | 'Menyelesaikan tugas'
+  | 'Petugas kasir belum tersedia';
 
 export type TruckDeliveryState =
   | 'WAITING_FOR_TRUCK'
@@ -198,6 +202,7 @@ export interface OutboundRecord {
   qty: number;
   etalaseBefore: number;
   etalaseAfter: number;
+  cashierName?: string;
   note?: string;
 }
 
@@ -310,6 +315,8 @@ export interface SimulationEvent {
   qty: number;
   label: string;
   color: string;
+  sourceLocation?: StockLocation;
+  cashierName?: string;
 }
 
 export interface SimulationParameters {

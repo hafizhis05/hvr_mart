@@ -92,7 +92,7 @@ if (!foundArrived) {
 }
 await page.click('.ctrl-btn.speed[data-speed="1"]');
 
-// 6. Karyawan (3)
+// 6. Karyawan (4)
 await page.click('[data-nav="karyawan"]');
 await sleep(700);
 await page.screenshot({ path: `${OUT}/10_karyawan.png` });

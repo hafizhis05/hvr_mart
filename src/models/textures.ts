@@ -1,6 +1,17 @@
 import * as THREE from 'three';
 
+const HVR_LOGO_URL = new URL('../../logo/logo.png', import.meta.url).href;
 const createdTextures: THREE.Texture[] = [];
+
+function drawHvrLogo(ctx: CanvasRenderingContext2D, texture: THREE.CanvasTexture, x: number, y: number, size: number): void {
+  const image = new Image();
+  image.onload = () => {
+    ctx.drawImage(image, x, y, size, size);
+    texture.needsUpdate = true;
+  };
+  image.onerror = () => console.error(`Logo HVR gagal dimuat dari ${HVR_LOGO_URL}`);
+  image.src = HVR_LOGO_URL;
+}
 
 function register(canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1, maxAniso = 8): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
@@ -102,38 +113,23 @@ export function createStoreSignTexture(maxAniso: number): THREE.CanvasTexture {
   c.height = 200;
   const ctx = c.getContext('2d')!;
 
-  // Clean White & HVR Mart Green architectural fascia
-  ctx.fillStyle = '#15803d';
+  ctx.fillStyle = '#f8f9fb';
   ctx.fillRect(0, 0, 1024, 200);
   ctx.fillStyle = '#166534';
-  ctx.fillRect(0, 150, 1024, 26);
-  ctx.fillStyle = '#4ade80';
-  ctx.fillRect(0, 176, 1024, 24);
+  ctx.fillRect(0, 188, 1024, 8);
+  ctx.fillStyle = '#86efac';
+  ctx.fillRect(0, 196, 1024, 4);
 
-  // Crisp white geometric HVR emblem
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.roundRect(142, 38, 82, 82, 16);
-  ctx.fill();
-  ctx.fillStyle = '#15803d';
-  ctx.fillRect(160, 56, 46, 18);
-  ctx.fillStyle = '#22c55e';
-  ctx.fillRect(160, 82, 20, 22);
-  ctx.fillStyle = '#166534';
-  ctx.fillRect(186, 82, 20, 22);
+  const texture = register(c, 1, 1, maxAniso);
+  drawHvrLogo(ctx, texture, 16, 8, 184);
 
-  // Main title
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 88px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#14532d';
+  ctx.font = '700 72px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('HVR MART', 248, 80);
+  ctx.fillText('HVR MART', 238, 98);
 
-  ctx.fillStyle = '#dcfce7';
-  ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('MANAJEMEN PERSEDIAAN  ·  SYSTEM DYNAMICS', 252, 128);
-
-  return register(c, 1, 1, maxAniso);
+  return texture;
 }
 
 export function createFixtureSignTexture(title: string, accent: string, maxAniso: number): THREE.CanvasTexture {
@@ -230,26 +226,26 @@ export function createTruckSideTexture(maxAniso: number): THREE.CanvasTexture {
   c.width = 512;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = '#f8f9fb';
   ctx.fillRect(0, 0, 512, 256);
-  ctx.fillStyle = '#15803d';
-  ctx.fillRect(0, 178, 512, 78);
-  ctx.fillStyle = '#2563eb';
-  ctx.fillRect(0, 162, 512, 16);
+  ctx.fillStyle = '#2861c5';
+  ctx.fillRect(0, 174, 512, 82);
+  ctx.fillStyle = '#ff8a00';
+  ctx.fillRect(0, 168, 512, 6);
 
-  ctx.fillStyle = '#166534';
-  ctx.font = '800 44px "Plus Jakarta Sans", sans-serif';
+  const texture = register(c, 1, 1, maxAniso);
+  drawHvrLogo(ctx, texture, 12, 4, 158);
+
+  ctx.fillStyle = '#202b3c';
+  ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('PEMASOK HVR', 256, 84);
-  ctx.fillStyle = '#475569';
-  ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('LOGISTIK & DISTRIBUSI', 256, 128);
+  ctx.fillText('LOGISTIK & DISTRIBUSI', 340, 82);
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = '700 24px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('BARANG MASUK → GUDANG', 256, 217);
-  return register(c, 1, 1, maxAniso);
+  ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('BARANG MASUK → GUDANG', 256, 215);
+  return texture;
 }
 
 export function createCardboardTexture(maxAniso: number): THREE.CanvasTexture {

@@ -17,6 +17,7 @@ import {
   SimulationParameters,
   SimulationSnapshot,
   StockBatch,
+  StockLocation,
   StockStatus,
   TimePeriod,
   TruckCratePayload,
@@ -250,6 +251,13 @@ export interface OutboundResult {
   ok: boolean;
   error?: string;
   record?: OutboundRecord;
+  events: SimulationEvent[];
+}
+
+export interface InventoryActionResult {
+  ok: boolean;
+  error?: string;
+  qty: number;
   events: SimulationEvent[];
 }
 
@@ -515,7 +523,9 @@ export class SystemDynamicsEngine {
     productId: ProductId | undefined,
     qty: number,
     label: string,
-    color: string
+    color: string,
+    sourceLocation?: StockLocation,
+    cashierName?: string
   ): void {
     const p = productId ? this.products[productId] : undefined;
     events.push({
@@ -528,6 +538,8 @@ export class SystemDynamicsEngine {
       qty,
       label,
       color,
+      sourceLocation,
+      cashierName,
     });
   }
 
@@ -628,9 +640,9 @@ export class SystemDynamicsEngine {
   public scheduleShipmentFromForm(input: InboundReceiptInput): ScheduleResult {
     const p = this.products[input.productId];
     if (!p) return { ok: false, error: 'Produk tidak ditemukan dalam katalog.' };
-    const qty = Math.round(input.qty);
-    if (!Number.isFinite(qty) || qty <= 0) {
-      return { ok: false, error: 'Jumlah barang yang diterima harus lebih dari 0.' };
+    const qty = input.qty;
+    if (!Number.isSafeInteger(qty) || qty <= 0) {
+      return { ok: false, error: 'Jumlah barang yang diterima harus berupa bilangan bulat lebih dari 0.' };
     }
 
     const cap = this.getCapacityInfo();
@@ -853,29 +865,33 @@ export class SystemDynamicsEngine {
    * Flow 2: Restock (Gudang Stok Normal -> Etalase Normal).
    * Never exceeds available stokGudang!
    */
-  public applyRestock(productId: ProductId, requestedQty: number, source = 'Manual'): SimulationEvent[] {
+  public applyRestock(productId: ProductId, requestedQty: number, source = 'Manual'): InventoryActionResult {
     const events: SimulationEvent[] = [];
     const p = this.products[productId];
-    if (!p) return events;
+    if (!p) return { ok: false, error: 'Produk tidak ditemukan.', qty: 0, events };
+    if (!Number.isSafeInteger(requestedQty) || requestedQty <= 0) {
+      return { ok: false, error: 'Jumlah restock harus berupa bilangan bulat lebih dari 0.', qty: 0, events };
+    }
 
-    const req = Math.max(0, Math.round(requestedQty));
     const room = Math.max(0, p.config.maxEtalase - p.stokEtalase);
-    if (room <= 0) {
-      this.addLog('SISTEM', productId, 0, `${p.config.nama} di etalase sudah penuh (${p.stokEtalase}/${p.config.maxEtalase}).`);
-      return events;
+    if (requestedQty > p.stokGudang) {
+      return {
+        ok: false,
+        error: `Stok gudang ${p.config.nama} tidak cukup. Tersedia ${p.stokGudang} ${p.config.satuan}, diminta ${requestedQty}.`,
+        qty: 0,
+        events,
+      };
+    }
+    if (requestedQty > room) {
+      return {
+        ok: false,
+        error: `Kapasitas etalase ${p.config.nama} tidak cukup. Ruang tersedia ${room} ${p.config.satuan}, diminta ${requestedQty}.`,
+        qty: 0,
+        events,
+      };
     }
 
-    const needed = Math.min(req, room);
-    if (p.stokGudang <= 0) {
-      const isNew = this.setShortageAlert(productId, needed, 0);
-      if (isNew) {
-        this.emit(events, 'STOK_GUDANG_KURANG', productId, 0, 'STOK GUDANG KURANG', '#dc2626');
-        this.addLog('STOK_GUDANG_KURANG', productId, needed, this.shortageAlerts.get(productId)!.message);
-      }
-      return events;
-    }
-
-    const qty = Math.min(needed, p.stokGudang);
+    const qty = requestedQty;
     p.stokGudang -= qty;
     p.stokEtalase += qty;
     p.totalRestock += qty;
@@ -892,37 +908,29 @@ export class SystemDynamicsEngine {
       `[${source}] Karyawan 2 merestock ${qty} ${p.config.satuan} ${p.config.nama} dari Gudang Normal ke ${p.config.namaRak}.`
     );
 
-    if (qty < needed) {
-      // Partial restock succeeded, record shortage for remaining
-      const remainingNeed = needed - qty;
-      const isNew = this.setShortageAlert(productId, remainingNeed, 0);
-      if (isNew) {
-        this.addLog('STOK_GUDANG_KURANG', productId, remainingNeed, this.shortageAlerts.get(productId)!.message);
-      }
-    } else {
-      this.clearShortageAlert(productId);
-    }
+    this.clearShortageAlert(productId);
 
-    return events;
+    return { ok: true, qty, events };
   }
 
   /**
-   * Flow Out (Kasir — Pencatatan Barang Keluar Manual).
+   * Flow Out (Kasir — Transaksi Penjualan).
    * STRICTLY decrements stokEtalase ONLY. Never touches stokGudang, stokKedaluwarsa, or stokRusak!
    */
   public recordOutbound(
     productId: ProductId,
     qty: number,
     tanggalWaktu?: string,
-    note?: string
+    note?: string,
+    cashierName?: string
   ): OutboundResult {
     const events: SimulationEvent[] = [];
     const p = this.products[productId];
     if (!p) return { ok: false, error: 'Produk tidak ditemukan.', events };
 
-    const amount = Math.round(qty);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return { ok: false, error: 'Jumlah barang keluar harus lebih dari 0.', events };
+    const amount = qty;
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return { ok: false, error: 'Jumlah barang keluar harus berupa bilangan bulat lebih dari 0.', events };
     }
 
     if (amount > p.stokEtalase) {
@@ -931,6 +939,11 @@ export class SystemDynamicsEngine {
         error: `Stok etalase ${p.config.nama} tidak mencukupi! Tersedia: ${p.stokEtalase} ${p.config.satuan}, diminta: ${amount} ${p.config.satuan}. Pencatatan ditolak.`,
         events,
       };
+    }
+
+    const assignedCashier = cashierName?.trim();
+    if (!assignedCashier) {
+      return { ok: false, error: 'Petugas kasir belum tersedia.', events };
     }
 
     const before = p.stokEtalase;
@@ -953,6 +966,7 @@ export class SystemDynamicsEngine {
       qty: amount,
       etalaseBefore: before,
       etalaseAfter: after,
+      cashierName: assignedCashier,
       note: note?.trim() || undefined,
     };
 
@@ -960,12 +974,21 @@ export class SystemDynamicsEngine {
     if (this.outboundHistory.length > 150) this.outboundHistory.pop();
 
     this.recordManualFlowToLatestHistory('barangKeluarTick', amount);
-    this.emit(events, 'BARANG_KELUAR', p.config.id, amount, `Keluar -${amount} ${p.config.nama}`, '#0891b2');
+    this.emit(
+      events,
+      'BARANG_KELUAR',
+      p.config.id,
+      amount,
+      `Penjualan -${amount} ${p.config.nama} · Kasir ${assignedCashier}`,
+      '#0891b2',
+      undefined,
+      assignedCashier
+    );
     this.addLog(
       'BARANG_KELUAR',
       p.config.id,
       amount,
-      `Kasir mencatat ${amount} ${p.config.satuan} ${p.config.nama} keluar (Etalase: ${before} → ${after}).`
+      `Kasir ${assignedCashier} melayani penjualan ${amount} ${p.config.satuan} ${p.config.nama} (Etalase: ${before} → ${after}).`
     );
 
     if (p.stokEtalase === 0) {
@@ -979,69 +1002,119 @@ export class SystemDynamicsEngine {
   /**
    * Flow 3: Barang Kedaluwarsa -> Gudang Barang Kedaluwarsa (Oranye)
    */
-  public applyKedaluwarsa(productId: ProductId, requestedQty: number, source = 'Manual'): SimulationEvent[] {
+  public applyKedaluwarsa(
+    productId: ProductId,
+    requestedQty: number,
+    source = 'Manual',
+    sourceLocation: StockLocation = 'etalase'
+  ): InventoryActionResult {
     const events: SimulationEvent[] = [];
     const p = this.products[productId];
-    if (!p) return events;
-    const qty = consumeBatchesFEFO(p, Math.min(Math.max(0, Math.round(requestedQty)), p.stokEtalase));
-    if (qty <= 0) {
-      this.addLog('SISTEM', productId, 0, `Tidak ada stok etalase ${p.config.nama} untuk dipindahkan ke Barang Kedaluwarsa.`);
-      return events;
+    if (!p) return { ok: false, error: 'Produk tidak ditemukan.', qty: 0, events };
+    if (!Number.isSafeInteger(requestedQty) || requestedQty <= 0) {
+      return { ok: false, error: 'Jumlah barang kedaluwarsa harus berupa bilangan bulat lebih dari 0.', qty: 0, events };
     }
 
-    p.stokEtalase -= qty;
+    const available = sourceLocation === 'gudang' ? p.stokGudang : p.stokEtalase;
+    if (requestedQty > available) {
+      return {
+        ok: false,
+        error: `Stok ${sourceLocation} ${p.config.nama} tidak cukup. Tersedia ${available} ${p.config.satuan}, diminta ${requestedQty}.`,
+        qty: 0,
+        events,
+      };
+    }
+    if (this.getCapacityInfo().expiredUsed + requestedQty > this.expiredCapacity) {
+      return { ok: false, error: 'Kapasitas area barang kedaluwarsa tidak cukup.', qty: 0, events };
+    }
+    if (sourceLocation === 'etalase') {
+      const batchQty = p.batches.reduce((total, batch) => total + batch.qty, 0);
+      if (batchQty < requestedQty) {
+        return { ok: false, error: 'Data batch etalase tidak konsisten dengan stok produk.', qty: 0, events };
+      }
+      consumeBatchesFEFO(p, requestedQty);
+    }
+
+    const qty = requestedQty;
+    if (sourceLocation === 'gudang') p.stokGudang -= qty;
+    else p.stokEtalase -= qty;
     p.stokKedaluwarsa += qty;
     p.totalKedaluwarsa += qty;
     p.lastExpiredTick = this.tick;
     recalcProduct(p);
     this.recordManualFlowToLatestHistory('kedaluwarsaTick', qty);
-    this.emit(events, 'KEDALUWARSA', productId, qty, `Expired ${p.config.nama}`, '#ea580c');
+    this.emit(events, 'KEDALUWARSA', productId, qty, `Expired ${p.config.nama}`, '#ea580c', sourceLocation);
     this.addLog(
       'KEDALUWARSA',
       productId,
       qty,
-      `[${source}] Karyawan 3 memisahkan ${qty} ${p.config.satuan} ${p.config.nama} kedaluwarsa ke Gudang Barang Kedaluwarsa.`
+      `[${source}] Karyawan 3 memisahkan ${qty} ${p.config.satuan} ${p.config.nama} kedaluwarsa dari ${sourceLocation === 'gudang' ? 'Gudang Stok Normal' : 'Etalase'} ke Gudang Barang Kedaluwarsa.`
     );
 
-    if (p.stokEtalase === 0) {
+    if (sourceLocation === 'etalase' && p.stokEtalase === 0) {
       p.lastOutOfStockTick = this.tick;
       this.emit(events, 'STOK_HABIS', productId, 0, 'STOK HABIS', '#dc2626');
     }
-    return events;
+    return { ok: true, qty, events };
   }
 
   /**
    * Flow 4: Barang Rusak / Salah Kirim dari Etalase -> Gudang Barang Rusak (Ungu)
    */
-  public applyRusak(productId: ProductId, requestedQty: number, source = 'Manual'): SimulationEvent[] {
+  public applyRusak(
+    productId: ProductId,
+    requestedQty: number,
+    source = 'Manual',
+    sourceLocation: StockLocation = 'etalase'
+  ): InventoryActionResult {
     const events: SimulationEvent[] = [];
     const p = this.products[productId];
-    if (!p) return events;
-    const qty = consumeBatchesFEFO(p, Math.min(Math.max(0, Math.round(requestedQty)), p.stokEtalase));
-    if (qty <= 0) {
-      this.addLog('SISTEM', productId, 0, `Tidak ada stok etalase ${p.config.nama} untuk dipindahkan ke Barang Rusak.`);
-      return events;
+    if (!p) return { ok: false, error: 'Produk tidak ditemukan.', qty: 0, events };
+    if (!Number.isSafeInteger(requestedQty) || requestedQty <= 0) {
+      return { ok: false, error: 'Jumlah barang rusak harus berupa bilangan bulat lebih dari 0.', qty: 0, events };
     }
 
-    p.stokEtalase -= qty;
+    const available = sourceLocation === 'gudang' ? p.stokGudang : p.stokEtalase;
+    if (requestedQty > available) {
+      return {
+        ok: false,
+        error: `Stok ${sourceLocation} ${p.config.nama} tidak cukup. Tersedia ${available} ${p.config.satuan}, diminta ${requestedQty}.`,
+        qty: 0,
+        events,
+      };
+    }
+    if (this.getCapacityInfo().damagedUsed + requestedQty > this.damagedCapacity) {
+      return { ok: false, error: 'Kapasitas area barang rusak tidak cukup.', qty: 0, events };
+    }
+    if (sourceLocation === 'etalase') {
+      const batchQty = p.batches.reduce((total, batch) => total + batch.qty, 0);
+      if (batchQty < requestedQty) {
+        return { ok: false, error: 'Data batch etalase tidak konsisten dengan stok produk.', qty: 0, events };
+      }
+      consumeBatchesFEFO(p, requestedQty);
+    }
+
+    const qty = requestedQty;
+    if (sourceLocation === 'gudang') p.stokGudang -= qty;
+    else p.stokEtalase -= qty;
     p.stokRusak += qty;
     p.totalRusak += qty;
     p.lastDamagedTick = this.tick;
     recalcProduct(p);
     this.recordManualFlowToLatestHistory('rusakTick', qty);
-    this.emit(events, 'RUSAK', productId, qty, `Rusak ${p.config.nama}`, '#7c3aed');
+    this.emit(events, 'RUSAK', productId, qty, `Rusak ${p.config.nama}`, '#7c3aed', sourceLocation);
     this.addLog(
       'RUSAK',
       productId,
       qty,
-      `[${source}] Karyawan 3 memisahkan ${qty} ${p.config.satuan} ${p.config.nama} rusak ke Gudang Barang Rusak.`
+      `[${source}] Karyawan 3 memisahkan ${qty} ${p.config.satuan} ${p.config.nama} rusak dari ${sourceLocation === 'gudang' ? 'Gudang Stok Normal' : 'Etalase'} ke Gudang Barang Rusak.`
     );
 
-    if (p.stokEtalase === 0) {
+    if (sourceLocation === 'etalase' && p.stokEtalase === 0) {
       p.lastOutOfStockTick = this.tick;
       this.emit(events, 'STOK_HABIS', p.config.id, 0, 'STOK HABIS', '#dc2626');
     }
-    return events;
+    return { ok: true, qty, events };
   }
 
   /**

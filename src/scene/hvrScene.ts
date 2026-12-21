@@ -13,12 +13,15 @@ import {
 } from '../types/inventory';
 import { buildBuildingAndSite, BuildingEnvironment } from '../models/buildingAndSite';
 import { buildAllFixtures, FixtureVisual } from '../models/fixtureModels';
-import { buildCharacterRig, buildDeliveryTruck } from '../models/actorsAndTruck';
+import { buildCharacterRig, buildDeliveryTruck, CharacterRig } from '../models/actorsAndTruck';
 import { disposeProceduralTextures } from '../models/textures';
-import { ZONE_CENTERS } from '../models/layoutCoords';
+import { CHECKOUT_LAYOUT, ZONE_CENTERS } from '../models/layoutCoords';
 import { FlowArrowSystem } from './flowArrows';
 import { AnimationManager } from '../animations/animationManager';
 import { SimulationStore } from '../store/simulationStore';
+import { buildCheckoutCounter, CheckoutCounterVisual } from '../models/checkoutCounter';
+import { CASHIER_PROFILE, CASHIER_ROLE } from '../simulation/staffCatalog';
+import { CustomerActivityManager } from './customerActivity';
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: THREE.Vector3; target: THREE.Vector3 }> = {
   isometrik: {
@@ -40,6 +43,10 @@ const CAMERA_PRESETS: Record<CameraPreset, { pos: THREE.Vector3; target: THREE.V
   gudang: {
     pos: new THREE.Vector3(1.5, 13.0, 4.8),
     target: new THREE.Vector3(0.0, 0.7, -4.6),
+  },
+  kasir: {
+    pos: new THREE.Vector3(4.5, 8.5, 11.5),
+    target: new THREE.Vector3(7.65, 0.9, 3.0),
   },
   reset: {
     pos: new THREE.Vector3(21.0, 20.5, 25.5),
@@ -67,6 +74,11 @@ export class HvrMartScene {
   private fixtures: Record<FixtureId, FixtureVisual>;
   private flowArrows: FlowArrowSystem;
   private animator: AnimationManager;
+  private checkout: CheckoutCounterVisual;
+  private cashierRig: CharacterRig;
+  private customerActivity: CustomerActivityManager;
+  private checkoutActivityRemaining = 0;
+  private readonly checkoutActivityDuration = 1.8;
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private clickables: THREE.Object3D[] = [];
@@ -189,7 +201,7 @@ export class HvrMartScene {
       this.clickables.push(f.hitbox);
     });
 
-    // 7. Build procedural Delivery Truck & EXACTLY 3 Karyawan HVR Mart
+    // 7. Build the delivery truck, three stock-flow staff, and the checkout cashier.
     const truck = buildDeliveryTruck(maxAniso);
     this.scene.add(truck.group);
     truck.group.traverse((o) => {
@@ -210,6 +222,35 @@ export class HvrMartScene {
       return rig;
     });
 
+    this.checkout = buildCheckoutCounter();
+    this.scene.add(this.checkout.group);
+
+    const cashier = buildCharacterRig({
+      isStaff: true,
+      shirtColor: 0x15803d,
+      vestColor: 0xf0fdf4,
+      capColor: 0x166534,
+      pantsColor: 0x334155,
+    });
+    cashier.group.name = 'checkout_cashier';
+    cashier.group.position.set(CHECKOUT_LAYOUT.cashier.x, CHECKOUT_LAYOUT.cashier.y, CHECKOUT_LAYOUT.cashier.z);
+    cashier.leftArm.rotation.x = -0.22;
+    cashier.rightArm.rotation.x = -0.22;
+    this.cashierRig = cashier;
+    this.scene.add(cashier.group);
+
+    const customerConfigs = [
+      { shirtColor: 0x0f766e, pantsColor: 0x475569, skinColor: 0xf1c27d, hairColor: 0x1e293b },
+      { shirtColor: 0x2563eb, pantsColor: 0x334155, skinColor: 0xf5cba7, hairColor: 0x78350f },
+      { shirtColor: 0xd97706, pantsColor: 0x475569, skinColor: 0xc68642, hairColor: 0x111827 },
+    ];
+    const customerRigs = customerConfigs.map((config, index) => {
+      const rig = buildCharacterRig({ isStaff: false, ...config });
+      rig.group.name = `shopper_${index + 1}`;
+      this.scene.add(rig.group);
+      return rig;
+    });
+
     this.animator = new AnimationManager(truck, this.building.dockShutter, staffRigs, {
       pullNextShipment: () => this.store.shiftNextShipment(),
       getQueuedShipmentCount: () => this.store.getQueuedShipmentCount(),
@@ -220,6 +261,11 @@ export class HvrMartScene {
     // 8. Animated 3D Stock & Flow arrows
     this.flowArrows = new FlowArrowSystem();
     this.scene.add(this.flowArrows.group);
+
+    this.customerActivity = new CustomerActivityManager(customerRigs, (event) => {
+      this.checkout.handleEvents([event]);
+      this.checkoutActivityRemaining = this.checkoutActivityDuration;
+    });
 
     // 9. Resize handling
     this.renderer.setSize(w, h);
@@ -234,7 +280,21 @@ export class HvrMartScene {
 
     // 11. Connect reactive store
     this.unsubState = this.store.subscribe((snap) => this.syncFromState(snap));
-    this.unsubEvents = this.store.onEvents((events) => this.animator.handleEvents(events));
+    this.unsubEvents = this.store.onEvents((events) => {
+      this.animator.handleEvents(events);
+      this.flowArrows.handleEvents(events);
+      const cashierName = CASHIER_PROFILE?.nama.trim();
+      if (cashierName) {
+        this.customerActivity.handleEvents(
+          events.filter(
+            (event) =>
+              event.type === 'BARANG_KELUAR' &&
+              event.qty > 0 &&
+              event.cashierName === cashierName
+          )
+        );
+      }
+    });
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -334,7 +394,24 @@ export class HvrMartScene {
   }
 
   public getStaffSnapshots(): StaffStatusSnapshot[] {
-    return this.animator.getStaffSnapshots();
+    const cashierName = CASHIER_PROFILE?.nama.trim();
+    const cashierAvailable = Boolean(cashierName);
+    const cashierStatus: StaffStatusSnapshot = {
+      ...CASHIER_ROLE,
+      nama: cashierName || 'Belum ditetapkan',
+      status: cashierAvailable
+        ? this.customerActivity.hasPendingTransactions()
+          ? 'Sedang bekerja'
+          : 'Menunggu'
+        : 'Petugas kasir belum tersedia',
+      aktivitas: cashierAvailable
+        ? this.customerActivity.hasPendingTransactions()
+          ? 'Memproses transaksi penjualan pelanggan.'
+          : 'Melayani transaksi pelanggan di area checkout.'
+        : 'Petugas kasir belum tersedia.',
+      lokasi: 'Area Kasir / Checkout',
+    };
+    return [...this.animator.getStaffSnapshots(), cashierStatus];
   }
 
   public getTruckSnapshot(): TruckStatusSnapshot {
@@ -349,13 +426,15 @@ export class HvrMartScene {
 
   public resetVisuals(): void {
     this.animator.reset();
+    this.customerActivity.reset();
+    this.checkoutActivityRemaining = 0;
     const p = CAMERA_PRESETS.reset;
     this.camGoalPos = null;
     this.camGoalTarget = null;
     this.camera.position.copy(p.pos);
     this.controls.target.copy(p.target);
     this.controls.update();
-    this.flowArrows.setVisible(true);
+    this.flowArrows.reset();
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -447,11 +526,15 @@ export class HvrMartScene {
 
     this.controls.update();
 
-    // Animate flow arrows & synchronized actors when not paused
+    // Keep dock flow aligned with the actual truck state; animate only while the simulation runs.
     if (!snap.paused) {
-      this.flowArrows.update(delta);
       this.animator.update(delta, snap.speed);
     }
+    this.flowArrows.setTruckState(this.animator.getTruckSnapshot().state);
+    this.flowArrows.update(delta, !snap.paused);
+    this.customerActivity.update(delta, !snap.paused);
+    this.checkout.update(delta);
+    this.updateCheckoutActivity(delta);
 
     this.renderer.render(this.scene, this.camera);
 
@@ -477,15 +560,44 @@ export class HvrMartScene {
 
         const zoneLabels: ProjectedLabel[] = [];
         if (this.showZoneLabels) {
-          const zDefs: Array<{ id: keyof typeof ZONE_CENTERS; short: string; color: string; y: number }> = [
-            { id: 'receiving_dock', short: 'Penerimaan Barang', color: '#2563eb', y: 2.35 },
-            { id: 'warehouse_storage', short: 'Gudang Normal', color: '#15803d', y: 2.95 },
-            { id: 'damaged_zone', short: 'Rusak / Salah Kirim', color: '#7c3aed', y: 2.65 },
-            { id: 'expired_zone', short: 'Barang Kedaluwarsa', color: '#ea580c', y: 2.65 },
+          const zDefs: Array<{ id: string; short: string; color: string; position: { x: number; y: number; z: number } }> = [
+            {
+              id: 'receiving_dock',
+              short: 'Penerimaan Barang',
+              color: '#2563eb',
+              position: { x: ZONE_CENTERS.receiving_dock.x, y: 2.35, z: ZONE_CENTERS.receiving_dock.z },
+            },
+            {
+              id: 'warehouse_storage',
+              short: 'Gudang Normal',
+              color: '#15803d',
+              position: { x: ZONE_CENTERS.warehouse_storage.x, y: 2.95, z: ZONE_CENTERS.warehouse_storage.z },
+            },
+            {
+              id: 'damaged_zone',
+              short: 'Rusak / Salah Kirim',
+              color: '#7c3aed',
+              position: { x: ZONE_CENTERS.damaged_zone.x, y: 2.65, z: ZONE_CENTERS.damaged_zone.z },
+            },
+            {
+              id: 'expired_zone',
+              short: 'Barang Kedaluwarsa',
+              color: '#ea580c',
+              position: { x: ZONE_CENTERS.expired_zone.x, y: 2.65, z: ZONE_CENTERS.expired_zone.z },
+            },
+            {
+              id: 'checkout_counter',
+              short: 'Kasir / Checkout',
+              color: '#15803d',
+              position: {
+                x: CHECKOUT_LAYOUT.counter.x - 0.5,
+                y: CHECKOUT_LAYOUT.counter.y + 1.8,
+                z: CHECKOUT_LAYOUT.counter.z,
+              },
+            },
           ];
           for (const z of zDefs) {
-            const anchor = ZONE_CENTERS[z.id];
-            this._proj.set(anchor.x, z.y, anchor.z);
+            this._proj.set(z.position.x, z.position.y, z.position.z);
             const pt = this.projectPoint(this._proj, w, h);
             if (pt.visible && pt.x > 40 && pt.x < w - 40 && pt.y > 40 && pt.y < h - 40) {
               zoneLabels.push({
@@ -509,6 +621,26 @@ export class HvrMartScene {
       this.frameId = requestAnimationFrame(this.tick);
     }
   };
+
+  private updateCheckoutActivity(delta: number): void {
+    if (this.checkoutActivityRemaining <= 0) {
+      this.cashierRig.leftArm.rotation.set(-0.22, 0, 0);
+      this.cashierRig.rightArm.rotation.set(-0.22, 0, 0);
+      this.cashierRig.group.position.y = CHECKOUT_LAYOUT.cashier.y;
+      return;
+    }
+
+    const elapsed = this.checkoutActivityDuration - this.checkoutActivityRemaining;
+    const scanPhase = Math.min(1, elapsed / 0.85);
+    const scanMotion = Math.sin(scanPhase * Math.PI);
+    const paymentPhase = THREE.MathUtils.clamp((elapsed - 0.85) / 0.55, 0, 1);
+    const paymentMotion = Math.sin(paymentPhase * Math.PI);
+    this.cashierRig.leftArm.rotation.x = -0.22 - 0.72 * scanMotion;
+    this.cashierRig.rightArm.rotation.x = -0.22 - 0.82 * scanMotion - 0.34 * paymentMotion;
+    this.cashierRig.rightArm.rotation.z = -0.28 * paymentMotion;
+    this.cashierRig.group.position.y = CHECKOUT_LAYOUT.cashier.y + 0.015 * Math.sin(elapsed * Math.PI * 2);
+    this.checkoutActivityRemaining = Math.max(0, this.checkoutActivityRemaining - delta);
+  }
 
   public dispose(): void {
     this.disposed = true;

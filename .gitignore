@@ -6,3 +6,14 @@ coverage/
 *.log
 .env*
 !.env.example
+
+tmp/chrome-ppt-profile/
+node_modules/
+.env*
+!.env.example
+
+tmp/chrome-ppt-profile/
+node_modules/
+.env*
+!.env.example
+~$*

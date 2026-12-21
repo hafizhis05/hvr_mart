@@ -7,11 +7,14 @@ import {
   SimulationEvent,
   SimulationParameters,
   SimulationSnapshot,
+  StockLocation,
   TruckCratePayload,
 } from '../types/inventory';
 import { FIXTURE_TO_DEFAULT_PRODUCT } from '../simulation/productCatalog';
+import { CASHIER_PROFILE } from '../simulation/staffCatalog';
 import {
   AddProductResult,
+  InventoryActionResult,
   OutboundResult,
   PersistedEngineState,
   ScheduleResult,
@@ -181,7 +184,10 @@ export class SimulationStore {
     tanggalWaktu?: string,
     note?: string
   ): OutboundResult {
-    const res = this.engine.recordOutbound(productId, qty, tanggalWaktu, note);
+    if (!CASHIER_PROFILE?.nama.trim()) {
+      return { ok: false, error: 'Petugas kasir belum tersedia.', events: [] };
+    }
+    const res = this.engine.recordOutbound(productId, qty, tanggalWaktu, note, CASHIER_PROFILE.nama);
     if (res.ok) {
       this.emitEvents(res.events);
       this.notifyState(true);
@@ -229,7 +235,7 @@ export class SimulationStore {
     this.notifyState(true);
   }
 
-  public triggerRestock(productId?: ProductId, qty?: number): void {
+  public triggerRestock(productId?: ProductId, qty?: number): InventoryActionResult {
     let targetId = productId && this.engine.products[productId] ? productId : undefined;
     if (!targetId) {
       let best: ProductId | null = null;
@@ -246,24 +252,42 @@ export class SimulationStore {
       }
       targetId = best ?? this.pickTargetProduct(undefined, false);
     }
+    if (!targetId) {
+      return { ok: false, error: 'Pilih produk yang akan direstock.', qty: 0, events: [] };
+    }
     const amount = qty ?? this.engine.params.defaultRestockQty;
-    const events = this.engine.applyRestock(targetId, amount, 'Aksi Pengguna');
-    this.emitEvents(events);
-    this.notifyState(true);
+    const result = this.engine.applyRestock(targetId, amount, 'Aksi Pengguna');
+    if (result.ok) {
+      this.emitEvents(result.events);
+      this.notifyState(true);
+    }
+    return result;
   }
 
-  public triggerRusak(productId?: ProductId, qty = 2): void {
-    const id = this.pickTargetProduct(productId, true);
-    const events = this.engine.applyRusak(id, qty, 'Aksi Pengguna');
-    this.emitEvents(events);
-    this.notifyState(true);
+  public triggerRusak(
+    productId: ProductId,
+    qty: number,
+    sourceLocation: StockLocation = 'etalase'
+  ): InventoryActionResult {
+    const result = this.engine.applyRusak(productId, qty, 'Aksi Pengguna', sourceLocation);
+    if (result.ok) {
+      this.emitEvents(result.events);
+      this.notifyState(true);
+    }
+    return result;
   }
 
-  public triggerKedaluwarsa(productId?: ProductId, qty = 2): void {
-    const id = this.pickTargetProduct(productId, true);
-    const events = this.engine.applyKedaluwarsa(id, qty, 'Aksi Pengguna');
-    this.emitEvents(events);
-    this.notifyState(true);
+  public triggerKedaluwarsa(
+    productId: ProductId,
+    qty: number,
+    sourceLocation: StockLocation = 'etalase'
+  ): InventoryActionResult {
+    const result = this.engine.applyKedaluwarsa(productId, qty, 'Aksi Pengguna', sourceLocation);
+    if (result.ok) {
+      this.emitEvents(result.events);
+      this.notifyState(true);
+    }
+    return result;
   }
 
   public stepOnce(): void {

@@ -110,14 +110,22 @@ export const ZONE_CENTERS: Record<ZoneId, Vec3> = {
   staff_corridor: { x: 0.0, y: BUILDING.floorY, z: -1.7 },
 };
 
-// Truck road loop along East side next to Loading Dock (x=13.1)
+export const CHECKOUT_LAYOUT = {
+  counter: { x: 7.65, y: BUILDING.floorY, z: 3.0 },
+  cashier: { x: 7.65, y: BUILDING.floorY, z: 2.4 },
+  customer: { x: 8.15, y: BUILDING.floorY, z: 3.65 },
+};
+
+// Straight truck lane beside the east loading dock (x=13.1).
+export const TRUCK_DOCK_YAW = Math.PI;
+export const TRUCK_SIDE_LOADING_ANCHOR = { x: 1.18, y: 0.98, z: 0.0 };
+export const TRUCK_SIDE_WORKER_STANDOFF = 0.65;
+
 export const TRUCK_PATH = {
-  spawn: { x: 13.1, y: 0.03, z: 24.0 },
-  approach: { x: 13.1, y: 0.03, z: 3.0 },
-  dockStop: { x: 13.1, y: 0.03, z: -7.2 },
-  exitMid: { x: 13.1, y: 0.03, z: -16.5 },
-  despawn: { x: -18.0, y: 0.03, z: -16.5 },
-  // Where cargo crate sits when unloaded onto dock platform
+  spawn: { x: 13.1, y: 0.03, z: 17.0 },
+  dockStop: { x: 13.1, y: 0.03, z: -4.2 },
+  despawn: { x: 13.1, y: 0.03, z: -16.5 },
+  // Flow-line waypoint on the loading-dock platform.
   dockDrop: { x: 9.7, y: BUILDING.floorY + 0.3, z: -4.2 },
 };
 

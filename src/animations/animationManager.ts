@@ -3,6 +3,7 @@ import {
   FixtureId,
   ShipmentOrder,
   SimulationEvent,
+  StockLocation,
   StaffStatusSnapshot,
   StaffTeam,
   StaffWorkStatus,
@@ -14,7 +15,10 @@ import {
   BUILDING,
   FIXTURE_POSITIONS,
   MAIN_AISLE_Z,
+  TRUCK_DOCK_YAW,
   TRUCK_PATH,
+  TRUCK_SIDE_LOADING_ANCHOR,
+  TRUCK_SIDE_WORKER_STANDOFF,
   ZONE_CENTERS,
 } from '../models/layoutCoords';
 import { CharacterRig, TruckRig } from '../models/actorsAndTruck';
@@ -71,7 +75,7 @@ export interface FloatingCallout {
   maxLife: number;
 }
 
-// EXACTLY 3 EMPLOYEES as required
+// Three stock-flow employees; the checkout cashier is managed by HvrMartScene.
 export const STAFF_PROFILES: StaffProfile[] = [
   {
     id: 1,
@@ -226,7 +230,7 @@ export class AnimationManager {
     // Area bongkar muat starts EMPTY before truck arrives!
     this.truck.group.visible = false;
     this.truck.group.position.set(TRUCK_PATH.spawn.x, TRUCK_PATH.spawn.y, TRUCK_PATH.spawn.z);
-    this.truck.group.rotation.y = Math.PI;
+    this.truck.group.rotation.y = TRUCK_DOCK_YAW;
     this.syncTruckCrateVisuals();
     this.cb.onReceivingCratesChange?.(this.receivingStackCount);
 
@@ -319,7 +323,7 @@ export class AnimationManager {
         );
       } else if (ev.type === 'KEDALUWARSA' && ev.fixtureId) {
         if (this.qcQueue.length < 8) {
-          this.qcQueue.push(this.buildExpiredRemoveTask(ev.fixtureId));
+          this.qcQueue.push(this.buildExpiredRemoveTask(ev.fixtureId, ev.sourceLocation));
         }
       } else if (ev.type === 'BARANG_KELUAR' && ev.fixtureId) {
         const fix = FIXTURE_POSITIONS[ev.fixtureId];
@@ -335,7 +339,11 @@ export class AnimationManager {
         }
       } else if (ev.type === 'RUSAK' && ev.fixtureId) {
         if (this.qcQueue.length < 8) {
-          this.qcQueue.push(this.buildShelfDamagedTask(ev.fixtureId));
+          this.qcQueue.push(
+            ev.sourceLocation === 'gudang'
+              ? this.buildWarehouseRemovalTask('RUSAK')
+              : this.buildShelfDamagedTask(ev.fixtureId)
+          );
         }
       }
     }
@@ -371,7 +379,8 @@ export class AnimationManager {
     };
   }
 
-  private buildExpiredRemoveTask(fixtureId: FixtureId): WorkerTask {
+  private buildExpiredRemoveTask(fixtureId: FixtureId, sourceLocation?: StockLocation): WorkerTask {
+    if (sourceLocation === 'gudang') return this.buildWarehouseRemovalTask('KEDALUWARSA');
     const fix = FIXTURE_POSITIONS[fixtureId];
     return {
       type: 'KEDALUWARSA',
@@ -403,6 +412,40 @@ export class AnimationManager {
       label: 'EXPIRED → GUDANG ORANYE',
       labelPos: new THREE.Vector3(ZONE_CENTERS.expired_zone.x, 2.35, ZONE_CENTERS.expired_zone.z),
       labelColor: '#ea580c',
+    };
+  }
+
+  private buildWarehouseRemovalTask(type: 'KEDALUWARSA' | 'RUSAK'): WorkerTask {
+    const isExpired = type === 'KEDALUWARSA';
+    const zone = isExpired ? ZONE_CENTERS.expired_zone : ZONE_CENTERS.damaged_zone;
+    const color = isExpired ? 0xea580c : 0x7c3aed;
+    const zoneName = isExpired ? 'KEDALUWARSA' : 'RUSAK / SALAH KIRIM';
+    const x = isExpired ? -5.85 : -5.85;
+    const z = isExpired ? -5.85 : -3.15;
+    return {
+      type,
+      priority: 1,
+      boxColor: color,
+      carryStartIdx: 2,
+      carryEndIdx: 4,
+      inspectAtIdx: 1,
+      inspectTimer: 0.8,
+      putdownAtIdx: 4,
+      putdownTimer: 0.55,
+      faceTarget: new THREE.Vector3(-1.4, BUILDING.floorY, -5.0),
+      currentIdx: 0,
+      lokasiKerja: `Gudang → Barang ${zoneName}`,
+      aktivitasLabel: `Memindahkan barang ${isExpired ? 'kedaluwarsa' : 'rusak'} dari gudang ke area karantina`,
+      waypoints: [
+        new THREE.Vector3(-2.2, BUILDING.floorY, -3.2),
+        new THREE.Vector3(-1.4, BUILDING.floorY, -5.0),
+        new THREE.Vector3(-1.4, BUILDING.floorY, -5.0),
+        new THREE.Vector3(-3.8, BUILDING.floorY, -4.7),
+        new THREE.Vector3(x, BUILDING.floorY, z),
+      ],
+      label: `${isExpired ? 'EXPIRED' : 'RUSAK'} → KARANTINA`,
+      labelPos: new THREE.Vector3(zone.x, 2.35, zone.z),
+      labelColor: isExpired ? '#ea580c' : '#7c3aed',
     };
   }
 
@@ -523,6 +566,8 @@ export class AnimationManager {
       case 'WAITING_FOR_TRUCK': {
         this.truck.group.visible = false;
         this.truck.rearDoor.position.y = 1.72;
+        this.truck.sideDoor.position.y = 1.82;
+        this.truck.sideDoor.visible = true;
         targetShutter = 0;
         // ONLY pull next shipment when dock is completely empty & previous cycle ended
         const next = this.cb.pullNextShipment();
@@ -533,7 +578,7 @@ export class AnimationManager {
           this.cratesDelivered = 0;
           this.syncTruckCrateVisuals();
           tPos.set(TRUCK_PATH.spawn.x, TRUCK_PATH.spawn.y, TRUCK_PATH.spawn.z);
-          this.truck.group.rotation.y = Math.PI;
+          this.truck.group.rotation.y = TRUCK_DOCK_YAW;
           this.truck.group.visible = true;
           this.truckState = 'TRUCK_ARRIVING';
         }
@@ -542,14 +587,16 @@ export class AnimationManager {
 
       case 'TRUCK_ARRIVING': {
         targetShutter = 0;
-        tPos.z -= driveSpeed * dt;
-        this.truck.group.rotation.y = Math.PI;
         this.truck.wheels.forEach((w) => (w.rotation.x -= dt * 7));
-        if (tPos.z <= TRUCK_PATH.dockStop.z) {
+        const remaining = Math.max(0, tPos.z - TRUCK_PATH.dockStop.z);
+        const brakingSpeed = Math.sqrt(2 * 7.5 * remaining);
+        const travel = Math.min(remaining, Math.min(driveSpeed, brakingSpeed) * dt);
+        tPos.z -= travel;
+        if (remaining - travel <= 0.02) {
           tPos.z = TRUCK_PATH.dockStop.z;
           // Truck completely stopped!
           this.truckState = 'TRUCK_PARKED';
-          this.stateTimer = 0.95;
+          this.stateTimer = 1.15;
           this.addCallout(
             new THREE.Vector3(TRUCK_PATH.dockStop.x, 3.6, TRUCK_PATH.dockStop.z + 1.5),
             'TRUK TIBA',
@@ -571,9 +618,10 @@ export class AnimationManager {
 
       case 'DOOR_OPENING': {
         targetShutter = 1;
-        this.truck.rearDoor.position.y = THREE.MathUtils.damp(this.truck.rearDoor.position.y, 2.98, 4.5, dt);
-        if (this.truck.rearDoor.position.y >= 2.86 && this.shutterOpen >= 0.88) {
-          this.truck.rearDoor.position.y = 2.98;
+        this.truck.sideDoor.position.y = THREE.MathUtils.damp(this.truck.sideDoor.position.y, 3.3, 4.5, dt);
+        if (this.truck.sideDoor.position.y >= 3.18 && this.shutterOpen >= 0.88) {
+          this.truck.sideDoor.position.y = 3.3;
+          this.truck.sideDoor.visible = false;
           if (this.cratesInTruck.length > 0) {
             this.truckState = 'READY_TO_UNLOAD';
           } else {
@@ -585,7 +633,7 @@ export class AnimationManager {
 
       case 'READY_TO_UNLOAD': {
         targetShutter = 1;
-        // Wait for Karyawan 1 to start walking to truck rear (transitioned inside updateKaryawan1)
+        // Wait for Karyawan 1 to start unloading from the truck side.
         break;
       }
 
@@ -609,9 +657,13 @@ export class AnimationManager {
 
       case 'DOOR_CLOSING': {
         targetShutter = 0;
-        this.truck.rearDoor.position.y = THREE.MathUtils.damp(this.truck.rearDoor.position.y, 1.72, 5.5, dt);
-        if (this.truck.rearDoor.position.y <= 1.8 && this.shutterOpen <= 0.14) {
-          this.truck.rearDoor.position.y = 1.72;
+        if (!this.truck.sideDoor.visible) {
+          this.truck.sideDoor.position.y = 3.3;
+          this.truck.sideDoor.visible = true;
+        }
+        this.truck.sideDoor.position.y = THREE.MathUtils.damp(this.truck.sideDoor.position.y, 1.82, 5.5, dt);
+        if (this.truck.sideDoor.position.y <= 1.84 && this.shutterOpen <= 0.14) {
+          this.truck.sideDoor.position.y = 1.82;
           this.truckState = 'TRUCK_DEPARTING';
         }
         break;
@@ -620,19 +672,13 @@ export class AnimationManager {
       case 'TRUCK_DEPARTING': {
         targetShutter = 0;
         this.truck.wheels.forEach((w) => (w.rotation.x -= dt * 7));
-        if (tPos.z > TRUCK_PATH.exitMid.z) {
-          tPos.z -= driveSpeed * dt;
-          this.truck.group.rotation.y = Math.PI;
-        } else {
-          this.truck.group.rotation.y = -Math.PI / 2;
-          tPos.x -= driveSpeed * dt;
-          if (tPos.x <= TRUCK_PATH.despawn.x) {
-            this.truck.group.visible = false;
-            this.currentOrder = null;
-            this.cratesDelivered = 0;
-            this.totalCrates = 0;
-            this.truckState = 'WAITING_FOR_TRUCK';
-          }
+        tPos.z = Math.max(TRUCK_PATH.despawn.z, tPos.z - driveSpeed * dt);
+        if (tPos.z <= TRUCK_PATH.despawn.z) {
+          this.truck.group.visible = false;
+          this.currentOrder = null;
+          this.cratesDelivered = 0;
+          this.totalCrates = 0;
+          this.truckState = 'WAITING_FOR_TRUCK';
         }
         break;
       }
@@ -647,7 +693,13 @@ export class AnimationManager {
     const s = this.staff[0];
     if (!s) return;
 
-    const rearOfTruck = new THREE.Vector3(10.6, 0.55, -4.2);
+    const sideStandPoint = new THREE.Vector3(
+      TRUCK_SIDE_LOADING_ANCHOR.x + TRUCK_SIDE_WORKER_STANDOFF,
+      BUILDING.floorY,
+      TRUCK_SIDE_LOADING_ANCHOR.z
+    )
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), TRUCK_DOCK_YAW)
+      .add(new THREE.Vector3(TRUCK_PATH.dockStop.x, TRUCK_PATH.dockStop.y, TRUCK_PATH.dockStop.z));
     const shutterIn = new THREE.Vector3(8.5, BUILDING.floorY, -4.2);
     const dropSpot = new THREE.Vector3(6.4, BUILDING.floorY, -4.4);
 
@@ -661,7 +713,7 @@ export class AnimationManager {
         this.truckState = 'UNLOADING';
         this.k1Phase = 'to_truck';
         s.status = 'Sedang bekerja';
-        s.aktivitas = 'Berjalan menuju bagian belakang truk';
+        s.aktivitas = 'Berjalan menuju sisi bongkar truk';
         s.lokasi = 'Gudang → Dermaga Truk';
       } else {
         s.status = 'Menunggu truk';
@@ -669,9 +721,9 @@ export class AnimationManager {
           this.truckState === 'TRUCK_ARRIVING'
             ? 'Menunggu truk berhenti di area bongkar muat'
             : this.truckState === 'TRUCK_PARKED' || this.truckState === 'DOOR_OPENING'
-            ? 'Menunggu pintu belakang truk terbuka penuh'
+            ? 'Menunggu akses samping truk terbuka'
             : this.truckState === 'UNLOADING_COMPLETED' || this.truckState === 'DOOR_CLOSING'
-            ? 'Bongkar muat selesai, menunggu truk menutup pintu'
+            ? 'Bongkar muat selesai, menunggu akses truk ditutup'
             : this.truckState === 'TRUCK_DEPARTING'
             ? 'Menunggu truk meninggalkan area toko'
             : 'Menunggu jadwal kedatangan truk pemasok';
@@ -686,9 +738,9 @@ export class AnimationManager {
         return;
       }
       s.status = 'Sedang bekerja';
-      s.aktivitas = 'Berjalan mengambil kardus dari truk';
+      s.aktivitas = 'Berjalan mengambil kardus dari sisi truk';
       s.lokasi = 'Dermaga Truk';
-      const targetList = s.rig.group.position.x < 8.4 ? [shutterIn, rearOfTruck] : [rearOfTruck];
+      const targetList = s.rig.group.position.x < 8.4 ? [shutterIn, sideStandPoint] : [sideStandPoint];
       const res = advanceRigAlongPath(s.rig, targetList, 0, 2.85, dt, s.walkPhase);
       s.walkPhase = res.phase;
       if (res.arrived) {
@@ -700,8 +752,8 @@ export class AnimationManager {
 
     if (this.k1Phase === 'picking') {
       s.status = 'Sedang bekerja';
-      s.aktivitas = 'Mengambil & mengangkat kardus dari dalam truk';
-      s.lokasi = 'Belakang Truk';
+      s.aktivitas = 'Mengambil & mengangkat kardus dari sisi truk';
+      s.lokasi = 'Sisi Truk';
       s.rig.group.rotation.y = Math.PI / 2;
       this.k1ActionTimer -= dt;
       if (!this.k1CarriedCrate && this.cratesInTruck.length > 0 && this.k1ActionTimer <= 0.3) {
@@ -910,6 +962,8 @@ export class AnimationManager {
     this.truck.group.position.set(TRUCK_PATH.spawn.x, TRUCK_PATH.spawn.y, TRUCK_PATH.spawn.z);
     this.truck.group.rotation.y = Math.PI;
     this.truck.rearDoor.position.y = 1.72;
+    this.truck.sideDoor.position.y = 1.82;
+    this.truck.sideDoor.visible = true;
     this.truck.rearDoor.scale.y = 1;
     this.dockShutter.position.y = BUILDING.floorY + 1.25;
     this.dockShutter.scale.y = 1;
