@@ -25,8 +25,8 @@ type EventListener = (events: SimulationEvent[]) => void;
 
 export class SimulationStore {
   private engine: SystemDynamicsEngine;
-  private running = true;
-  private paused = false;
+  private running = false;
+  private paused = true;
   private speed = 1;
   private selectedId: SelectableId | null = null;
   private tickAccumSec = 0;
@@ -127,8 +127,9 @@ export class SimulationStore {
 
   public reset(): void {
     this.tickAccumSec = 0;
-    this.running = true;
-    this.paused = false;
+    this.running = false;
+    this.paused = true;
+    this.selectedId = null;
     this.roundRobinIdx = 0;
     try {
       if (typeof window !== 'undefined' && window.localStorage) {

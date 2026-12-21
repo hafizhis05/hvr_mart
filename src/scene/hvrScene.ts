@@ -118,6 +118,7 @@ export class HvrMartScene {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     this.container.appendChild(this.renderer.domElement);
 
     const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
@@ -135,7 +136,8 @@ export class HvrMartScene {
     // 4. Camera & OrbitControls
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.5, 220);
+    const aspect = w / h;
+    this.camera = new THREE.PerspectiveCamera(this.computeResponsiveFov(aspect), aspect, 0.5, 220);
     this.camera.position.copy(CAMERA_PRESETS.isometrik.pos);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -339,9 +341,22 @@ export class HvrMartScene {
     return this.animator.getTruckSnapshot();
   }
 
+  private computeResponsiveFov(aspect: number): number {
+    if (aspect >= 1.15) return 42;
+    if (aspect >= 0.9) return 42 + (1.15 - aspect) * 28;
+    return Math.min(68, 49 + (0.9 - aspect) * 38);
+  }
+
   public resetVisuals(): void {
     this.animator.reset();
-    this.setCameraPreset('reset');
+    const p = CAMERA_PRESETS.reset;
+    this.camGoalPos = null;
+    this.camGoalTarget = null;
+    this.camera.position.copy(p.pos);
+    this.controls.target.copy(p.target);
+    this.controls.update();
+    this.flowArrows.setVisible(true);
+    this.renderer.render(this.scene, this.camera);
   }
 
   public exportGLB(): Promise<void> {
@@ -371,7 +386,9 @@ export class HvrMartScene {
     if (this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = this.computeResponsiveFov(aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }

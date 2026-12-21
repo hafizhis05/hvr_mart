@@ -910,15 +910,32 @@ export class AnimationManager {
     this.truck.group.position.set(TRUCK_PATH.spawn.x, TRUCK_PATH.spawn.y, TRUCK_PATH.spawn.z);
     this.truck.group.rotation.y = Math.PI;
     this.truck.rearDoor.position.y = 1.72;
+    this.truck.rearDoor.scale.y = 1;
+    this.dockShutter.position.y = BUILDING.floorY + 1.25;
+    this.dockShutter.scale.y = 1;
     this.syncTruckCrateVisuals();
     this.cb.onReceivingCratesChange?.(0);
 
     this.staff.forEach((s, i) => {
       s.task = null;
+      s.walkPhase = 0;
+      s.patrolCursor = 0;
       s.status = i === 0 ? 'Menunggu truk' : 'Menunggu tugas';
-      s.aktivitas = i === 0 ? 'Menunggu kedatangan truk pemasok di area penerimaan' : 'Standby operasional';
+      s.aktivitas = i === 0 ? 'Menunggu jadwal kedatangan truk pemasok' : 'Standby operasional';
+      s.lokasi =
+        s.profile.tim === 'PENERIMAAN'
+          ? 'Area Penerimaan'
+          : s.profile.tim === 'RESTOCK'
+          ? 'Gudang Stok Normal'
+          : 'Koridor Pemeriksaan';
       s.idleCooldown = 0.6 + i * 0.7;
       s.rig.group.position.copy(s.profile.home);
+      s.rig.group.rotation.set(0, 0, 0);
+      s.rig.leftLeg.rotation.x = 0;
+      s.rig.rightLeg.rotation.x = 0;
+      s.rig.leftArm.rotation.x = 0;
+      s.rig.rightArm.rotation.x = 0;
+      s.rig.carriedBox.position.y = 0.62;
       s.rig.carriedBox.visible = false;
       s.rig.inspectProp.visible = false;
     });

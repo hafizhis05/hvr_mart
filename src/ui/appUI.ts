@@ -95,11 +95,13 @@ export class AppUI {
   private outboundFeedback: { ok: boolean; msg: string } | null = null;
   private capacityFeedback: { ok: boolean; msg: string } | null = null;
   private productFeedback: { ok: boolean; msg: string } | null = null;
+  private simulationStarted = false;
   private staffRefreshTimer = 0;
 
   // Persistent DOM refs
   private headerStatusEl!: HTMLElement;
   private sidebarEl!: HTMLElement;
+  private sidebarBackdropEl!: HTMLElement;
   private viewportCardEl!: HTMLElement;
   private viewportAlertEl!: HTMLElement;
   private truckBadgeEl!: HTMLElement;
@@ -111,6 +113,7 @@ export class AppUI {
   private overlayLayerEl!: HTMLElement;
   private modalHostEl!: HTMLElement;
   private playPauseBtn!: HTMLButtonElement;
+  private sidebarToggleBtn!: HTMLButtonElement;
   private navButtons = new Map<NavSection, HTMLButtonElement>();
   private speedButtons = new Map<number, HTMLButtonElement>();
   private camButtons = new Map<CameraPreset, HTMLButtonElement>();
@@ -180,15 +183,23 @@ export class AppUI {
             </div>
           </div>
           <div class="header-right">
-            <span id="hdr-status-text" class="header-status mono">H1 06:00 · Pagi · Berjalan</span>
-            <button type="button" id="btn-toggle-sidebar" class="header-toggle-btn">
-              ${this.sidebarCollapsed ? 'Menu' : 'Tutup Menu'}
+            <span id="hdr-status-text" class="header-status mono">H1 06:00<span class="status-period"> · Pagi</span> · Siap Dimulai</span>
+            <button type="button" id="btn-toggle-sidebar" class="header-toggle-btn" aria-expanded="${!this.sidebarCollapsed}" aria-controls="sidebar">
+              <svg class="hamburger-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16"/>
+              </svg>
+              <span class="toggle-btn-label">${this.sidebarCollapsed ? 'Menu' : 'Tutup Menu'}</span>
             </button>
           </div>
         </header>
 
         <div class="workspace">
-          <aside id="sidebar" class="sidebar ${this.sidebarCollapsed ? 'collapsed' : ''}">
+          <div id="sidebar-backdrop" class="sidebar-backdrop ${this.sidebarCollapsed ? '' : 'open'}" aria-hidden="true"></div>
+          <aside id="sidebar" class="sidebar ${this.sidebarCollapsed ? 'collapsed' : ''}" aria-label="Navigasi Sistem">
+            <div class="sidebar-mobile-head">
+              <strong>Menu HVR Mart</strong>
+              <button type="button" id="btn-close-sidebar-mobile" class="inspector-close" aria-label="Tutup Menu">×</button>
+            </div>
             <nav class="nav-menu" aria-label="Navigasi Utama">
               <div class="nav-caption">NAVIGASI SISTEM</div>
               ${NAV_ITEMS.map(
@@ -209,51 +220,53 @@ export class AppUI {
 
           <div class="main-stage">
             <section id="viewport-card" class="viewport-card" aria-label="Visualisasi 3D HVR Mart">
-              <div id="canvas-mount" class="canvas-mount"></div>
-              <div id="overlay-layer" class="overlay-layer"></div>
+              <div class="viewport-canvas-wrap">
+                <div id="canvas-mount" class="canvas-mount"></div>
+                <div id="overlay-layer" class="overlay-layer"></div>
 
-              <div class="viewport-badge">
-                <strong>Miniatur 3D HVR Mart</strong>
-                <span> · 3 Karyawan · Klik rak / zona gudang</span>
+                <div class="viewport-badge">
+                  <strong>Miniatur 3D HVR Mart</strong>
+                  <span> · 3 Karyawan · Klik rak / zona gudang</span>
+                </div>
+
+                <div id="truck-status-badge" class="truck-status-badge" aria-live="polite"></div>
+
+                <div id="viewport-alert" class="viewport-alert hidden" role="alert"></div>
+
+                <div class="camera-toolbar" role="group" aria-label="Kontrol Kamera 3D">
+                  ${CAMERA_BUTTONS.map(
+                    (c) =>
+                      `<button type="button" class="cam-btn ${c.id === this.activeCam ? 'active' : ''}" data-cam="${c.id}">${c.label}</button>`
+                  ).join('')}
+                </div>
+
+                <aside id="inspector-card" class="inspector-card hidden" aria-live="polite"></aside>
               </div>
-
-              <div id="truck-status-badge" class="truck-status-badge" aria-live="polite"></div>
-
-              <div id="viewport-alert" class="viewport-alert hidden" role="alert"></div>
-
-              <div class="camera-toolbar" role="group" aria-label="Kontrol Kamera 3D">
-                ${CAMERA_BUTTONS.map(
-                  (c) =>
-                    `<button type="button" class="cam-btn ${c.id === this.activeCam ? 'active' : ''}" data-cam="${c.id}">${c.label}</button>`
-                ).join('')}
-              </div>
-
-              <aside id="inspector-card" class="inspector-card hidden" aria-live="polite"></aside>
 
               <div id="bottom-dock-wrap" class="bottom-dock-wrap">
                 <button type="button" id="btn-dock-toggle" class="dock-toggle">
                   Sembunyikan Kontrol
                 </button>
-                <div class="bottom-dock">
-                  <div class="dock-group">
-                    <button type="button" id="btn-play-pause" class="ctrl-btn primary">Pause</button>
-                    <button type="button" id="btn-step" class="ctrl-btn">+1 Jam</button>
-                    <button type="button" id="btn-reset" class="ctrl-btn">Reset</button>
+                <div class="bottom-dock" role="group" aria-label="Kontrol Simulasi">
+                  <div class="dock-group dock-row-primary">
+                    <button type="button" id="btn-play-pause" class="ctrl-btn is-play">Mulai</button>
+                    <button type="button" id="btn-reset" class="ctrl-btn btn-reset">Reset</button>
+                    <button type="button" id="btn-step" class="ctrl-btn btn-step">+1 Jam</button>
                   </div>
                   <div class="dock-sep"></div>
-                  <div class="dock-group" role="group" aria-label="Kecepatan">
+                  <div class="dock-group dock-row-speed" role="group" aria-label="Kecepatan Simulasi">
                     <button type="button" class="ctrl-btn speed" data-speed="0.5">0.5x</button>
                     <button type="button" class="ctrl-btn speed active" data-speed="1">1x</button>
                     <button type="button" class="ctrl-btn speed" data-speed="2">2x</button>
                     <button type="button" class="ctrl-btn speed" data-speed="3">3x</button>
                   </div>
                   <div class="dock-sep"></div>
-                  <div class="dock-group">
-                    <button type="button" id="btn-act-masuk" class="ctrl-btn act-masuk">+Barang Masuk</button>
+                  <div class="dock-group dock-row-actions" role="group" aria-label="Aksi Aliran Barang">
+                    <button type="button" id="btn-act-masuk" class="ctrl-btn act-masuk">Barang Masuk</button>
                     <button type="button" id="btn-act-restock" class="ctrl-btn act-restock">Restock</button>
                     <button type="button" id="btn-act-keluar" class="ctrl-btn act-jual">Barang Keluar</button>
-                    <button type="button" id="btn-act-exp" class="ctrl-btn act-exp">+Kedaluwarsa</button>
-                    <button type="button" id="btn-act-rusak" class="ctrl-btn act-rusak">+Rusak</button>
+                    <button type="button" id="btn-act-exp" class="ctrl-btn act-exp">Kedaluwarsa</button>
+                    <button type="button" id="btn-act-rusak" class="ctrl-btn act-rusak">Barang Rusak</button>
                   </div>
                 </div>
               </div>
@@ -270,6 +283,8 @@ export class AppUI {
 
     this.headerStatusEl = this.root.querySelector('#hdr-status-text') as HTMLElement;
     this.sidebarEl = this.root.querySelector('#sidebar') as HTMLElement;
+    this.sidebarBackdropEl = this.root.querySelector('#sidebar-backdrop') as HTMLElement;
+    this.sidebarToggleBtn = this.root.querySelector('#btn-toggle-sidebar') as HTMLButtonElement;
     this.viewportCardEl = this.root.querySelector('#viewport-card') as HTMLElement;
     this.viewportAlertEl = this.root.querySelector('#viewport-alert') as HTMLElement;
     this.truckBadgeEl = this.root.querySelector('#truck-status-badge') as HTMLElement;
@@ -295,6 +310,15 @@ export class AppUI {
     });
   }
 
+  private setSidebarCollapsed(collapsed: boolean): void {
+    this.sidebarCollapsed = collapsed;
+    this.sidebarEl.classList.toggle('collapsed', collapsed);
+    this.sidebarBackdropEl.classList.toggle('open', !collapsed);
+    this.sidebarToggleBtn.setAttribute('aria-expanded', String(!collapsed));
+    const lbl = this.sidebarToggleBtn.querySelector('.toggle-btn-label');
+    if (lbl) lbl.textContent = collapsed ? 'Menu' : 'Tutup Menu';
+  }
+
   private switchSection(sec: NavSection): void {
     this.activeSection = sec;
     this.navButtons.forEach((b, k) => b.classList.toggle('active', k === sec));
@@ -317,20 +341,20 @@ export class AppUI {
       this.renderPageContent(this.latestSnap);
     }
 
-    if (window.innerWidth < 900) {
-      this.sidebarCollapsed = true;
-      this.sidebarEl.classList.add('collapsed');
-      const toggleBtn = this.root.querySelector('#btn-toggle-sidebar') as HTMLButtonElement;
-      if (toggleBtn) toggleBtn.textContent = 'Menu';
+    if (window.innerWidth <= 900) {
+      this.setSidebarCollapsed(true);
     }
   }
 
   private bindStaticHandlers(): void {
-    const toggleBtn = this.root.querySelector('#btn-toggle-sidebar') as HTMLButtonElement;
-    toggleBtn.addEventListener('click', () => {
-      this.sidebarCollapsed = !this.sidebarCollapsed;
-      this.sidebarEl.classList.toggle('collapsed', this.sidebarCollapsed);
-      toggleBtn.textContent = this.sidebarCollapsed ? 'Menu' : 'Tutup Menu';
+    this.sidebarToggleBtn.addEventListener('click', () => {
+      this.setSidebarCollapsed(!this.sidebarCollapsed);
+    });
+    this.sidebarBackdropEl.addEventListener('click', () => {
+      this.setSidebarCollapsed(true);
+    });
+    this.root.querySelector('#btn-close-sidebar-mobile')?.addEventListener('click', () => {
+      this.setSidebarCollapsed(true);
     });
 
     this.navButtons.forEach((btn, sec) => {
@@ -351,8 +375,15 @@ export class AppUI {
       this.dockToggleEl.textContent = this.dockCollapsed ? 'Tampilkan Kontrol' : 'Sembunyikan Kontrol';
     });
 
-    this.playPauseBtn.addEventListener('click', () => this.store.togglePlayPause());
-    (this.root.querySelector('#btn-step') as HTMLButtonElement).addEventListener('click', () => this.store.stepOnce());
+    this.playPauseBtn.addEventListener('click', () => {
+      const wasPaused = this.latestSnap.paused || !this.latestSnap.running;
+      if (wasPaused) this.simulationStarted = true;
+      this.store.togglePlayPause();
+    });
+    (this.root.querySelector('#btn-step') as HTMLButtonElement).addEventListener('click', () => {
+      this.simulationStarted = true;
+      this.store.stepOnce();
+    });
     (this.root.querySelector('#btn-reset') as HTMLButtonElement).addEventListener('click', () =>
       this.openResetConfirmModal()
     );
@@ -381,10 +412,25 @@ export class AppUI {
       if (e.target === this.modalHostEl) this.closeModal();
     });
 
+    window.addEventListener('resize', () => {
+      if (window.innerWidth <= 900 && !this.sidebarCollapsed) {
+        this.sidebarBackdropEl.classList.add('open');
+      } else if (window.innerWidth > 900) {
+        this.sidebarBackdropEl.classList.remove('open');
+      }
+      this.scene?.handleResize();
+    });
+
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !this.modalHostEl.classList.contains('hidden')) {
-        this.closeModal();
-        return;
+      if (e.key === 'Escape') {
+        if (!this.modalHostEl.classList.contains('hidden')) {
+          this.closeModal();
+          return;
+        }
+        if (window.innerWidth <= 900 && !this.sidebarCollapsed) {
+          this.setSidebarCollapsed(true);
+          return;
+        }
       }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
         return;
@@ -395,6 +441,8 @@ export class AppUI {
         this.dockToggleEl.textContent = this.dockCollapsed ? 'Tampilkan Kontrol' : 'Sembunyikan Kontrol';
       } else if (e.key === ' ') {
         e.preventDefault();
+        const wasPaused = this.latestSnap.paused || !this.latestSnap.running;
+        if (wasPaused) this.simulationStarted = true;
         this.store.togglePlayPause();
       }
     });
@@ -703,17 +751,34 @@ export class AppUI {
     this.modalHostEl.querySelector('#m-confirm-reset')?.addEventListener('click', () => {
       this.outboundFeedback = null;
       this.capacityFeedback = null;
+      this.productFeedback = null;
+      this.simulationStarted = false;
+      this.activeCam = 'isometrik';
+      this.camButtons.forEach((b, k) => b.classList.toggle('active', k === 'isometrik'));
       this.store.reset();
       this.scene?.resetVisuals();
+      this.updateTruckBadge();
       this.closeModal();
-      if (this.isPageMode()) this.renderPageContent(this.latestSnap);
+      if (this.activeSection === 'dashboard') {
+        this.renderKpiStrip(this.latestSnap);
+      } else if (this.isPageMode()) {
+        this.renderPageContent(this.latestSnap);
+      }
     });
   }
 
   private updateHeaderAndDock(snap: SimulationSnapshot): void {
-    const statusLabel = snap.paused ? 'Dijeda' : 'Berjalan';
-    this.headerStatusEl.textContent = `${snap.waktuLabel} · ${snap.periode} · ${statusLabel}`;
-    this.playPauseBtn.textContent = snap.paused ? 'Resume' : 'Pause';
+    const isStopped = snap.paused || !snap.running;
+    const statusLabel = isStopped
+      ? this.simulationStarted || snap.tick > 0
+        ? 'Dijeda'
+        : 'Siap Dimulai'
+      : 'Berjalan';
+    this.headerStatusEl.innerHTML = `${escapeHtml(snap.waktuLabel)}<span class="status-period"> · ${escapeHtml(snap.periode)}</span> · ${statusLabel}`;
+    this.playPauseBtn.textContent = isStopped ? 'Mulai' : 'Pause';
+    this.playPauseBtn.classList.toggle('is-play', isStopped);
+    this.playPauseBtn.classList.toggle('is-pause', !isStopped);
+    this.playPauseBtn.setAttribute('aria-pressed', String(!isStopped));
     this.speedButtons.forEach((btn, sp) => {
       btn.classList.toggle('active', Math.abs(sp - snap.speed) < 0.01);
     });
@@ -1105,7 +1170,7 @@ export class AppUI {
           </div>
 
           <div class="table-scroll">
-            <table class="inv-table">
+            <table class="inv-table inv-table-cards">
               <thead>
                 <tr>
                   <th>Produk</th>
@@ -1129,24 +1194,24 @@ export class AppUI {
                       p.statusEtalase === 'HABIS' ? 'val-danger' : p.statusEtalase === 'MENIPIS' ? 'val-warning' : 'val-green';
                     return `
                       <tr>
-                        <td>
+                        <td class="cell-product" data-label="Produk">
                           <button type="button" class="inv-row-btn" data-jump-fix="${p.config.fixtureId}">${escapeHtml(p.config.nama)}</button>
                           <div class="section-meta">${escapeHtml(p.config.satuan)} · Min ${p.config.safetyStockEtalase} · Kap ${p.config.maxGudang}</div>
                         </td>
-                        <td>${escapeHtml(p.config.kategori)}</td>
-                        <td class="num-col">${p.stokGudang}</td>
-                        <td class="num-col ${stCls}" style="font-weight:700">${p.stokEtalase}</td>
-                        <td class="num-col val-green" style="font-weight:600">${p.stokNormal}</td>
-                        <td class="num-col val-sales" style="font-weight:600">${p.totalKeluar}</td>
-                        <td class="num-col val-expired">${p.stokKedaluwarsa}</td>
-                        <td class="num-col val-damaged">${p.stokRusak}</td>
-                        <td class="mono" style="font-size:11px;white-space:nowrap">${p.config.expiryDate || '-'}</td>
-                        <td class="${stCls}" style="font-weight:700;white-space:nowrap">${p.statusEtalase}</td>
-                        <td style="white-space:nowrap">
-                          <button type="button" class="mini-btn" data-p-act="masuk" data-pid="${id}">+Masuk</button>
-                          <button type="button" class="mini-btn" data-p-act="restock" data-pid="${id}">Restock</button>
-                          <button type="button" class="mini-btn" data-p-act="exp" data-pid="${id}">Expired</button>
-                          <button type="button" class="mini-btn" data-p-act="rusak" data-pid="${id}">Rusak</button>
+                        <td class="cell-meta" data-label="Kategori">${escapeHtml(p.config.kategori)}</td>
+                        <td class="num-col" data-label="Gudang">${p.stokGudang}</td>
+                        <td class="num-col ${stCls}" data-label="Etalase" style="font-weight:700">${p.stokEtalase}</td>
+                        <td class="num-col val-green" data-label="Normal" style="font-weight:600">${p.stokNormal}</td>
+                        <td class="num-col val-sales" data-label="Keluar" style="font-weight:600">${p.totalKeluar}</td>
+                        <td class="num-col val-expired" data-label="Expired">${p.stokKedaluwarsa}</td>
+                        <td class="num-col val-damaged" data-label="Rusak">${p.stokRusak}</td>
+                        <td class="mono cell-meta" data-label="Kedaluwarsa" style="font-size:11px;white-space:nowrap">${p.config.expiryDate || '-'}</td>
+                        <td class="cell-status ${stCls}" data-label="Status" style="font-weight:700;white-space:nowrap">${p.statusEtalase}</td>
+                        <td class="cell-actions" data-label="Aksi">
+                          <button type="button" class="mini-btn act-masuk-mini" data-p-act="masuk" data-pid="${id}">+Masuk</button>
+                          <button type="button" class="mini-btn act-restock-mini" data-p-act="restock" data-pid="${id}">Restock</button>
+                          <button type="button" class="mini-btn act-exp-mini" data-p-act="exp" data-pid="${id}">Expired</button>
+                          <button type="button" class="mini-btn act-rusak-mini" data-p-act="rusak" data-pid="${id}">Rusak</button>
                         </td>
                       </tr>
                     `;
@@ -1289,7 +1354,7 @@ export class AppUI {
             ${
               perProductTotals.length === 0
                 ? '<div class="section-meta">Belum ada barang keluar yang dicatat.</div>'
-                : `<table class="inv-table">
+                : `<div class="table-scroll"><table class="inv-table">
                     <thead><tr><th>Produk</th><th class="num-col">Total Keluar</th><th class="num-col">Sisa Etalase</th></tr></thead>
                     <tbody>
                       ${perProductTotals
@@ -1302,7 +1367,7 @@ export class AppUI {
                         )
                         .join('')}
                     </tbody>
-                  </table>`
+                  </table></div>`
             }
           </div>
         </div>
@@ -1625,33 +1690,35 @@ export class AppUI {
           </div>
         </div>
         <div class="card-white">
-          <table class="inv-table">
-            <thead>
-              <tr>
-                <th>Waktu</th>
-                <th>Kategori</th>
-                <th>Keterangan</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${
-                filtered.length === 0
-                  ? '<tr><td colspan="3" class="section-meta">Belum ada aktivitas pada filter ini.</td></tr>'
-                  : filtered
-                      .slice(0, 70)
-                      .map(
-                        (l) => `
-                          <tr>
-                            <td class="mono" style="white-space:nowrap">${escapeHtml(l.waktuSimulasi)}</td>
-                            <td style="font-weight:700;color:${typeColors[l.type]};white-space:nowrap">${l.type.replace(/_/g, ' ')}</td>
-                            <td>${escapeHtml(l.pesan)}</td>
-                          </tr>
-                        `
-                      )
-                      .join('')
-              }
-            </tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="inv-table">
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Kategori</th>
+                  <th>Keterangan</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  filtered.length === 0
+                    ? '<tr><td colspan="3" class="section-meta">Belum ada aktivitas pada filter ini.</td></tr>'
+                    : filtered
+                        .slice(0, 70)
+                        .map(
+                          (l) => `
+                            <tr>
+                              <td class="mono" style="white-space:nowrap">${escapeHtml(l.waktuSimulasi)}</td>
+                              <td style="font-weight:700;color:${typeColors[l.type]};white-space:nowrap">${l.type.replace(/_/g, ' ')}</td>
+                              <td>${escapeHtml(l.pesan)}</td>
+                            </tr>
+                          `
+                        )
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
         </div>
       `;
 
