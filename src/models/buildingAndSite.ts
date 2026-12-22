@@ -21,9 +21,29 @@ import {
   createZoneFloorTexture,
 } from './textures';
 
+const CAR_CHASSIS_GEOMETRY = new THREE.BoxGeometry(1.78, 0.56, 3.65);
+const CAR_CABIN_GEOMETRY = new THREE.BoxGeometry(1.52, 0.52, 1.95);
+const CAR_WINDSHIELD_GEOMETRY = new THREE.BoxGeometry(1.44, 0.36, 2.02);
+const CAR_HEADLIGHT_GEOMETRY = new THREE.BoxGeometry(0.32, 0.15, 0.06);
+const CAR_TAILLIGHT_GEOMETRY = new THREE.BoxGeometry(0.34, 0.14, 0.06);
+const CAR_WHEEL_GEOMETRY = new THREE.CylinderGeometry(0.31, 0.31, 0.24, 10).rotateZ(Math.PI / 2);
+const CAR_RIM_GEOMETRY = new THREE.CylinderGeometry(0.17, 0.17, 0.26, 8).rotateZ(Math.PI / 2);
+const MOTOR_BODY_GEOMETRY = new THREE.BoxGeometry(0.42, 0.42, 1.1);
+const MOTOR_SEAT_GEOMETRY = new THREE.BoxGeometry(0.38, 0.14, 0.65);
+const MOTOR_SHIELD_GEOMETRY = new THREE.BoxGeometry(0.42, 0.58, 0.2);
+const MOTOR_HANDLEBAR_GEOMETRY = new THREE.BoxGeometry(0.66, 0.06, 0.08);
+const MOTOR_HEADLIGHT_GEOMETRY = new THREE.BoxGeometry(0.18, 0.13, 0.06);
+const MOTOR_WHEEL_GEOMETRY = new THREE.CylinderGeometry(0.24, 0.24, 0.12, 10).rotateZ(Math.PI / 2);
+
 export interface BuildingEnvironment {
   group: THREE.Group;
   hitboxes: THREE.Mesh[];
+  customerVehicles: Array<{
+    group: THREE.Group;
+    type: 'car' | 'motorcycle';
+    parking: THREE.Vector3;
+    spawn: THREE.Vector3;
+  }>;
   updateWarehouseBoxes: (gudangRatio: number) => void;
   updateQuarantineVisuals: (expiredCount: number, damagedCount: number) => void;
   updateReceivingVisuals: (crateCount: number) => void;
@@ -39,17 +59,17 @@ function buildLowPolyCar(bodyColor: number): THREE.Group {
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.7 });
 
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.56, 3.65), paint);
+  const chassis = new THREE.Mesh(CAR_CHASSIS_GEOMETRY, paint);
   chassis.position.y = 0.52;
   chassis.castShadow = true;
   car.add(chassis);
 
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.52, 1.95), paint);
+  const cabin = new THREE.Mesh(CAR_CABIN_GEOMETRY, paint);
   cabin.position.set(0, 1.02, -0.15);
   cabin.castShadow = true;
   car.add(cabin);
 
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.36, 2.02), glass);
+  const windshield = new THREE.Mesh(CAR_WINDSHIELD_GEOMETRY, glass);
   windshield.position.set(0, 0.98, -0.15);
   car.add(windshield);
 
@@ -57,29 +77,27 @@ function buildLowPolyCar(bodyColor: number): THREE.Group {
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 0.35 });
   const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.3 });
   [-0.58, 0.58].forEach((x) => {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.06), headMat);
+    const hl = new THREE.Mesh(CAR_HEADLIGHT_GEOMETRY, headMat);
     hl.position.set(x, 0.56, 1.83);
+    hl.userData.customerHeadlight = true;
     car.add(hl);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.06), tailMat);
+    const tl = new THREE.Mesh(CAR_TAILLIGHT_GEOMETRY, tailMat);
     tl.position.set(x, 0.56, -1.83);
     car.add(tl);
   });
 
   // Wheels
-  const wheelGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.24, 10);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.26, 8);
-  rimGeo.rotateZ(Math.PI / 2);
   [
     [-0.86, 1.05],
     [0.86, 1.05],
     [-0.86, -1.05],
     [0.86, -1.05],
   ].forEach(([wx, wz]) => {
-    const w = new THREE.Mesh(wheelGeo, tireMat);
+    const w = new THREE.Mesh(CAR_WHEEL_GEOMETRY, tireMat);
     w.position.set(wx, 0.31, wz);
+    w.userData.customerWheel = true;
     car.add(w);
-    const r = new THREE.Mesh(rimGeo, rimMat);
+    const r = new THREE.Mesh(CAR_RIM_GEOMETRY, rimMat);
     r.position.set(wx, 0.31, wz);
     car.add(r);
   });
@@ -92,29 +110,36 @@ function buildLowPolyMotorcycle(color: number): THREE.Group {
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
   const seatMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 1.1), bodyMat);
+  const body = new THREE.Mesh(MOTOR_BODY_GEOMETRY, bodyMat);
   body.position.set(0, 0.55, 0);
   body.castShadow = true;
   m.add(body);
 
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.65), seatMat);
+  const seat = new THREE.Mesh(MOTOR_SEAT_GEOMETRY, seatMat);
   seat.position.set(0, 0.8, -0.18);
   m.add(seat);
 
-  const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.58, 0.2), bodyMat);
+  const frontShield = new THREE.Mesh(MOTOR_SHIELD_GEOMETRY, bodyMat);
   frontShield.position.set(0, 0.78, 0.45);
   frontShield.rotation.x = -0.22;
   m.add(frontShield);
 
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.08), darkMat);
+  const bar = new THREE.Mesh(MOTOR_HANDLEBAR_GEOMETRY, darkMat);
   bar.position.set(0, 1.1, 0.36);
   m.add(bar);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.12, 10);
-  wheelGeo.rotateZ(Math.PI / 2);
+  const headlight = new THREE.Mesh(
+    MOTOR_HEADLIGHT_GEOMETRY,
+    new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 0.35 })
+  );
+  headlight.position.set(0, 0.92, 0.57);
+  headlight.userData.customerHeadlight = true;
+  m.add(headlight);
+
   [-0.55, 0.52].forEach((z) => {
-    const wheel = new THREE.Mesh(wheelGeo, darkMat);
+    const wheel = new THREE.Mesh(MOTOR_WHEEL_GEOMETRY, darkMat);
     wheel.position.set(0, 0.24, z);
+    wheel.userData.customerWheel = true;
     m.add(wheel);
   });
   return m;
@@ -165,6 +190,7 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   const group = new THREE.Group();
   group.name = 'hvr_mart_site';
   const hitboxes: THREE.Mesh[] = [];
+  const customerVehicles: BuildingEnvironment['customerVehicles'] = [];
 
   // 1. Extended clean architectural terrain (bright green lawn tone)
   const terrain = new THREE.Mesh(
@@ -201,6 +227,12 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   expiredTruckRoad.position.set(-16.1, 0.005, -11.75);
   expiredTruckRoad.receiveShadow = true;
   group.add(expiredTruckRoad);
+
+  // Dedicated waste-truck spur stops east of the existing destruction container.
+  const wasteTruckRoad = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.045, 6.8), asphaltMat);
+  wasteTruckRoad.position.set(-5.7, 0.005, -13.9);
+  wasteTruckRoad.receiveShadow = true;
+  group.add(wasteTruckRoad);
 
   // Main front street running East-West
   const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(90, 0.04, 5.2), asphaltMat);
@@ -288,19 +320,40 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   const car1 = buildLowPolyCar(0x3b82f6);
   car1.position.set(-8.05, 0.02, 9.25);
   group.add(car1);
+  customerVehicles.push({
+    group: car1,
+    type: 'car',
+    parking: new THREE.Vector3(-8.05, 0.02, 9.25),
+    spawn: new THREE.Vector3(-8.05, 0.02, 24.5),
+  });
 
   const car2 = buildLowPolyCar(0xf1f5f9);
   car2.position.set(-4.95, 0.02, 9.25);
   group.add(car2);
+  customerVehicles.push({
+    group: car2,
+    type: 'car',
+    parking: new THREE.Vector3(-4.95, 0.02, 9.25),
+    spawn: new THREE.Vector3(-4.95, 0.02, 24.5),
+  });
 
-  [
+  const motorcycles = [
     { x: 4.1, c: 0xdc2626 },
     { x: 5.3, c: 0x0f172a },
     { x: 6.5, c: 0x16a34a },
-  ].forEach(({ x, c }) => {
+  ];
+  motorcycles.forEach(({ x, c }, index) => {
     const moto = buildLowPolyMotorcycle(c);
     moto.position.set(x, 0.02, 8.95);
     group.add(moto);
+    if (index < 2) {
+      customerVehicles.push({
+        group: moto,
+        type: 'motorcycle',
+        parking: new THREE.Vector3(x, 0.02, 8.95),
+        spawn: new THREE.Vector3(x, 0.02, 24.5),
+      });
+    }
   });
 
   // Framing Low Poly trees & shrub planters
@@ -405,7 +458,7 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   const accessSign = new THREE.Mesh(
     new THREE.PlaneGeometry(1.6, 0.42),
     new THREE.MeshStandardMaterial({
-      map: createWarehouseZoneSignTexture('AKSES BARANG KEDALUWARSA', 'RETUR / PEMUSNAHAN', '#f97316', maxAniso),
+      map: createWarehouseZoneSignTexture('AKSES BARANG KEDALUWARSA', 'RETUR / PEMBUANGAN', '#f97316', maxAniso),
       roughness: 0.55,
       side: THREE.DoubleSide,
     })
@@ -668,8 +721,8 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
     { id: 'staging_restock', label: 'SIAP RESTOCK', color: '#16a34a', w: 2.5, d: 2.4, x: 2.8, z: -3.4 },
     { id: 'damaged_zone', label: 'RUSAK/SALAH KIRIM', color: '#7c3aed', w: 2.9, d: 2.4, x: -7.1, z: -3.15 },
     { id: 'expired_zone', label: 'KEDALUWARSA', color: '#ea580c', w: 2.9, d: 2.4, x: -7.1, z: -5.85 },
-    { id: 'expired_loading_dock', label: 'MUAT RETUR / PEMUSNAHAN', color: '#f97316', w: 3.6, d: 3.2, x: -14.25, z: -5.85 },
-    { id: 'destruction_container', label: 'KONTENER PEMUSNAHAN', color: '#991b1b', w: 2.8, d: 2.6, x: -8.0, z: -12.8 },
+    { id: 'expired_loading_dock', label: 'MUAT RETUR', color: '#f97316', w: 3.6, d: 3.2, x: -14.25, z: -5.85 },
+    { id: 'destruction_container', label: 'TEMPAT SAMPAH', color: '#991b1b', w: 2.8, d: 2.6, x: -8.0, z: -12.8 },
   ];
 
   zonesToPaint.forEach((z) => {
@@ -774,7 +827,7 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   const containerSign = new THREE.Mesh(
     new THREE.PlaneGeometry(1.65, 0.48),
     new THREE.MeshStandardMaterial({
-      map: createWarehouseZoneSignTexture('PEMUSNAHAN', 'RUSAKKAN KEMASAN', '#991b1b', maxAniso),
+      map: createWarehouseZoneSignTexture('TEMPAT SAMPAH', 'RUSAKKAN KEMASAN', '#991b1b', maxAniso),
       roughness: 0.65,
     })
   );
@@ -1088,6 +1141,7 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   return {
     group,
     hitboxes,
+    customerVehicles,
     updateWarehouseBoxes,
     updateQuarantineVisuals,
     updateReceivingVisuals,

@@ -544,19 +544,19 @@ export const ZONE_CATALOG: Record<ZoneId, ZoneInfo> = {
   },
   expired_loading_dock: {
     id: 'expired_loading_dock',
-    nama: 'Titik Muat Retur & Pemusnahan',
+    nama: 'Titik Muat Retur',
     deskripsi:
-      'Titik muat di sisi belakang gudang untuk truk retur dan pemusnahan, terpisah dari jalur truk barang masuk.',
+      'Titik muat di sisi belakang gudang untuk truk retur, terpisah dari jalur truk barang masuk. Produk yang tidak dapat diretur dipindahkan K6 ke tempat sampah.',
     warna: '#f97316',
-    metricLabel: 'Muatan Truk Retur & Pemusnahan',
+    metricLabel: 'Muatan Truk Retur',
   },
   destruction_container: {
     id: 'destruction_container',
-    nama: 'Kontainer Pemusnahan',
+    nama: 'Tempat Sampah',
     deskripsi:
-      'Kontainer tertutup untuk produk kedaluwarsa yang tidak dapat diretur. Kemasan dirusak sebelum dimuat ke truk.',
+      'Kontainer tertutup untuk produk kedaluwarsa yang tidak dapat diretur. K6 merusak kemasan sebelum membuangnya; truk sampah mengangkut isi setelah mencapai 100 unit.',
     warna: '#7f1d1d',
-    metricLabel: 'Stok Menunggu Pemusnahan',
+    metricLabel: 'Stok Tempat Sampah',
   },
   staff_corridor: {
     id: 'staff_corridor',

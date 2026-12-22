@@ -137,9 +137,16 @@ export const EXPIRED_TRUCK_PATH = {
   dockStop: { x: -16.1, y: 0.03, z: -5.85 },
   despawn: { x: -16.1, y: 0.03, z: -20.0 },
 };
+export const WASTE_TRUCK_PATH = {
+  spawn: { x: -5.7, y: 0.03, z: -22.0 },
+  dockStop: { x: -5.7, y: 0.03, z: -11.2 },
+  despawn: { x: -5.7, y: 0.03, z: -22.0 },
+};
+export const WASTE_TRUCK_DOCK_YAW = 0;
 export const EXPIRED_TRUCK_LOADING_POINT = { x: -14.27, y: BUILDING.floorY, z: -5.85 };
 export const EXPIRED_TRUCK_WORKER_STANDOFF = 0.65;
 export const DESTRUCTION_CONTAINER_POSITION = { x: -8.0, y: BUILDING.floorY, z: -12.8 };
+export const DESTRUCTION_CONTAINER_STAFF_POINT = { x: -9.35, y: BUILDING.floorY, z: -12.8 };
 
 export const EXPIRED_ACCESS_DOOR = {
   centerZ: -4.5,
@@ -151,6 +158,11 @@ export const EXPIRED_AREA_PICKUP_POINT = {
   y: BUILDING.floorY,
   z: -4.85,
 };
+export const DAMAGED_AREA_PICKUP_POINT = {
+  x: ZONE_CENTERS.damaged_zone.x,
+  y: BUILDING.floorY,
+  z: ZONE_CENTERS.damaged_zone.z,
+};
 export const EXPIRED_AREA_STAFF_HOME = { x: -8.42, y: BUILDING.floorY, z: -4.85 };
 export const EXPIRED_ACCESS_DOOR_APPROACH = { x: -8.42, y: BUILDING.floorY, z: EXPIRED_ACCESS_DOOR.centerZ };
 export const EXPIRED_ACCESS_OUTSIDE_DOOR = { x: -9.8, y: BUILDING.floorY, z: EXPIRED_ACCESS_DOOR.centerZ };
@@ -160,8 +172,8 @@ export const EXPIRED_ACCESS_TO_TRUCK_ROUTE = [
 ];
 export const EXPIRED_ACCESS_TO_CONTAINER_ROUTE = [
   { x: EXPIRED_ACCESS_OUTSIDE_DOOR.x, y: BUILDING.floorY, z: -7.8 },
-  { x: DESTRUCTION_CONTAINER_POSITION.x, y: BUILDING.floorY, z: -7.8 },
-  DESTRUCTION_CONTAINER_POSITION,
+  { x: DESTRUCTION_CONTAINER_STAFF_POINT.x, y: BUILDING.floorY, z: -7.8 },
+  DESTRUCTION_CONTAINER_STAFF_POINT,
 ];
 
 // Main interior aisle coordinates (NO shoppers/customers)

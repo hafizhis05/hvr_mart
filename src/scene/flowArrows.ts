@@ -8,6 +8,13 @@ import {
   TRUCK_DOCK_YAW,
   TRUCK_PATH,
   TRUCK_SIDE_LOADING_ANCHOR,
+  DESTRUCTION_CONTAINER_POSITION,
+  EXPIRED_ACCESS_OUTSIDE_DOOR,
+  EXPIRED_ACCESS_TO_CONTAINER_ROUTE,
+  EXPIRED_ACCESS_TO_TRUCK_ROUTE,
+  EXPIRED_AREA_PICKUP_POINT,
+  EXPIRED_TRUCK_LOADING_POINT,
+  WASTE_TRUCK_PATH,
   ZONE_CENTERS,
 } from '../models/layoutCoords';
 import { FixtureId, SimulationEvent, StockLocation, TruckDeliveryState } from '../types/inventory';
@@ -36,6 +43,7 @@ const FLOW_COLORS = {
   checkout: 0x47899b,
   expired: 0xc98642,
   damaged: 0x8069ad,
+  waste: 0x15803d,
 };
 
 export class FlowArrowSystem {
@@ -301,6 +309,40 @@ export class FlowArrowSystem {
           'incoming_damaged',
           FLOW_COLORS.damaged,
           points
+        );
+      } else if (event.type === 'RETUR_KE_SUPPLIER') {
+        this.activateRoute(
+          `expired_return_${event.productId ?? event.id}`,
+          0x0f766e,
+          [
+            new THREE.Vector3(EXPIRED_AREA_PICKUP_POINT.x, FLOW_Y, EXPIRED_AREA_PICKUP_POINT.z),
+            new THREE.Vector3(EXPIRED_ACCESS_OUTSIDE_DOOR.x, FLOW_Y, EXPIRED_ACCESS_OUTSIDE_DOOR.z),
+            ...EXPIRED_ACCESS_TO_TRUCK_ROUTE.map(({ x, z }) => new THREE.Vector3(x, FLOW_Y, z)),
+            new THREE.Vector3(EXPIRED_TRUCK_LOADING_POINT.x, FLOW_Y, EXPIRED_TRUCK_LOADING_POINT.z),
+          ]
+        );
+      } else if (event.type === 'PEMBUANGAN_KE_TEMPAT_SAMPAH') {
+        this.activateRoute(
+          `expired_disposal_${event.productId ?? event.id}`,
+          FLOW_COLORS.waste,
+          [
+            new THREE.Vector3(EXPIRED_AREA_PICKUP_POINT.x, FLOW_Y, EXPIRED_AREA_PICKUP_POINT.z),
+            new THREE.Vector3(EXPIRED_ACCESS_OUTSIDE_DOOR.x, FLOW_Y, EXPIRED_ACCESS_OUTSIDE_DOOR.z),
+            ...EXPIRED_ACCESS_TO_CONTAINER_ROUTE.map(({ x, z }) => new THREE.Vector3(x, FLOW_Y, z)),
+            new THREE.Vector3(DESTRUCTION_CONTAINER_POSITION.x, FLOW_Y, DESTRUCTION_CONTAINER_POSITION.z),
+          ]
+        );
+      } else if (event.type === 'PENGANGKUTAN_SAMPAH') {
+        this.activateRoute(
+          `waste_pickup_${event.productId ?? event.id}`,
+          FLOW_COLORS.waste,
+          [
+            new THREE.Vector3(DESTRUCTION_CONTAINER_POSITION.x, FLOW_Y, DESTRUCTION_CONTAINER_POSITION.z),
+            new THREE.Vector3(-6.8, FLOW_Y, DESTRUCTION_CONTAINER_POSITION.z),
+            new THREE.Vector3(WASTE_TRUCK_PATH.dockStop.x, FLOW_Y, DESTRUCTION_CONTAINER_POSITION.z),
+            new THREE.Vector3(WASTE_TRUCK_PATH.dockStop.x, FLOW_Y, WASTE_TRUCK_PATH.dockStop.z),
+            new THREE.Vector3(WASTE_TRUCK_PATH.dockStop.x + 1.18, FLOW_Y, WASTE_TRUCK_PATH.dockStop.z),
+          ]
         );
       }
     }

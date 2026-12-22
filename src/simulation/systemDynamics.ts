@@ -21,6 +21,7 @@ import {
   StockStatus,
   TimePeriod,
   TruckCratePayload,
+  WasteTruckManifestItem,
   WarehouseCapacityInfo,
 } from '../types/inventory';
 import {
@@ -160,6 +161,7 @@ function createInitialProductState(cfg: ProductConfig, simulationStartDate: stri
     stokKedaluwarsa: 0,
     stokAntreanKedaluwarsa: 0,
     stokRusak: 0,
+    stokTempatSampah: 0,
     stokNormal,
     stokFisik: stokNormal,
     totalMasukLayak: stokNormal,
@@ -171,6 +173,8 @@ function createInitialProductState(cfg: ProductConfig, simulationStartDate: stri
     totalRusak: 0,
     totalRetur: 0,
     totalPemusnahan: 0,
+    totalPembuangan: 0,
+    totalSampahDiangkut: 0,
     statusEtalase: classifyStatus(config.initialEtalase, config.safetyStockEtalase),
     statusGudang: classifyStatus(config.initialGudang, config.ropGudang),
     warehouseBatches,
@@ -313,9 +317,10 @@ function recalcProduct(p: ProductState): void {
   p.stokEtalase = Math.max(0, Math.round(p.stokEtalase));
   p.stokKedaluwarsa = Math.max(0, Math.round(p.stokKedaluwarsa));
   p.stokRusak = Math.max(0, Math.round(p.stokRusak));
+  p.stokTempatSampah = Math.max(0, Math.round(p.stokTempatSampah));
   p.stokNormal = p.stokGudang + p.stokEtalase;
   p.stokAntreanKedaluwarsa = Math.max(0, Math.round(p.stokAntreanKedaluwarsa));
-  p.stokFisik = p.stokNormal + p.stokKedaluwarsa + p.stokAntreanKedaluwarsa + p.stokRusak;
+  p.stokFisik = p.stokNormal + p.stokKedaluwarsa + p.stokAntreanKedaluwarsa + p.stokRusak + p.stokTempatSampah;
   p.statusEtalase = classifyStatus(p.stokEtalase, p.config.safetyStockEtalase);
   p.statusGudang = classifyStatus(p.stokGudang, p.config.ropGudang);
 }
@@ -328,6 +333,7 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     stokKedaluwarsa: 0,
     stokAntreanKedaluwarsa: 0,
     stokRusak: 0,
+    stokTempatSampah: 0,
     stokNormal: 0,
     stokFisik: 0,
     totalMasukLayak: 0,
@@ -339,6 +345,8 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     totalRusak: 0,
     totalRetur: 0,
     totalPemusnahan: 0,
+    totalPembuangan: 0,
+    totalSampahDiangkut: 0,
     produkMenipis: 0,
     produkHabis: 0,
   };
@@ -350,6 +358,7 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     agg.stokKedaluwarsa += p.stokKedaluwarsa;
     agg.stokAntreanKedaluwarsa += p.stokAntreanKedaluwarsa;
     agg.stokRusak += p.stokRusak;
+    agg.stokTempatSampah += p.stokTempatSampah;
     agg.stokNormal += p.stokNormal;
     agg.stokFisik += p.stokFisik;
     agg.totalMasukLayak += p.totalMasukLayak;
@@ -361,6 +370,8 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     agg.totalRusak += p.totalRusak;
     agg.totalRetur += p.totalRetur;
     agg.totalPemusnahan += p.totalPemusnahan;
+    agg.totalPembuangan += p.totalPembuangan;
+    agg.totalSampahDiangkut += p.totalSampahDiangkut;
     if (p.statusEtalase === 'HABIS') agg.produkHabis += 1;
     else if (p.statusEtalase === 'MENIPIS') agg.produkMenipis += 1;
   }
@@ -388,6 +399,8 @@ export interface PersistedEngineState {
   autoDeliveryCursor: number;
   lastAutoProductId: ProductId | null;
   expiredTruckCallActive: boolean;
+  expiredTruckLoadQty: number;
+  wasteTruckCallActive: boolean;
 }
 
 export interface TickResult {
@@ -440,6 +453,8 @@ export class SystemDynamicsEngine {
   public extraRacks = 0;
   public expiredCapacity = DEFAULT_EXPIRED_CAPACITY;
   public expiredTruckCallActive = false;
+  public expiredTruckLoadQty = 0;
+  public wasteTruckCallActive = false;
   public damagedCapacity = DEFAULT_DAMAGED_CAPACITY;
   public shortageAlerts = new Map<ProductId, ShortageAlert>();
   public alertMessage: string | null = null;
@@ -474,6 +489,8 @@ export class SystemDynamicsEngine {
     this.extraRacks = 0;
     this.expiredCapacity = DEFAULT_EXPIRED_CAPACITY;
     this.expiredTruckCallActive = false;
+    this.expiredTruckLoadQty = 0;
+    this.wasteTruckCallActive = false;
     this.damagedCapacity = DEFAULT_DAMAGED_CAPACITY;
     this.autoDeliveryCursor = 0;
     this.lastAutoProductId = null;
@@ -498,18 +515,25 @@ export class SystemDynamicsEngine {
         stokKedaluwarsa: 0,
         stokAntreanKedaluwarsa: 0,
         stokRusak: 0,
+        stokTempatSampah: 0,
         stokFisik: agg.stokFisik,
         barangMasukTick: 0,
         restockTick: 0,
         barangKeluarTick: 0,
         kedaluwarsaTick: 0,
         rusakTick: 0,
+        returTick: 0,
+        pembuanganTick: 0,
+        sampahDiangkutTick: 0,
         totalMasukLayak: agg.totalMasukLayak,
         totalMasuk: agg.totalMasuk,
         totalRestock: agg.totalRestock,
         totalKeluar: 0,
         totalKedaluwarsa: 0,
         totalRusak: 0,
+        totalRetur: 0,
+        totalPembuangan: 0,
+        totalSampahDiangkut: 0,
       },
     ];
     this.logs = [
@@ -519,7 +543,7 @@ export class SystemDynamicsEngine {
         waktuSimulasi: t.label,
         type: 'SISTEM',
         qty: agg.stokFisik,
-        pesan: `Simulasi HVR Mart dimulai (${this.productIds.length} jenis produk, kapasitas gudang ${this.warehouseMaxCapacity} unit, 4 karyawan operasional dan 1 kasir aktif). Pencatatan barang keluar dilakukan manual lewat menu Kasir.`,
+        pesan: `Simulasi HVR Mart dimulai (${this.productIds.length} jenis produk, kapasitas gudang ${this.warehouseMaxCapacity} unit, 5 karyawan operasional dan 1 kasir aktif). Pencatatan barang keluar dilakukan manual lewat menu Kasir.`,
       },
     ];
   }
@@ -544,6 +568,7 @@ export class SystemDynamicsEngine {
       expiredUsed: agg.stokKedaluwarsa,
       expiredQueued: agg.stokAntreanKedaluwarsa,
       expiredTruckCallActive: this.expiredTruckCallActive,
+      wasteTruckCallActive: this.wasteTruckCallActive,
       damagedCapacity: this.damagedCapacity,
       damagedUsed: agg.stokRusak,
     };
@@ -690,43 +715,172 @@ export class SystemDynamicsEngine {
 
   public completeExpiredTruckCall(): void {
     this.expiredTruckCallActive = false;
+    this.expiredTruckLoadQty = 0;
+    if (this.getReturnableExpiredQty() > 0) {
+      this.expiredTruckCallActive = true;
+      this.addLog('SISTEM', undefined, this.getReturnableExpiredQty(),
+        'Truk retur berikutnya dipanggil untuk melanjutkan pengangkutan stok retur yang tersisa.');
+      return;
+    }
     this.updateExpiredTruckCall();
   }
 
-  public commitExpiredTruckLoad(productId: ProductId, requestedQty: number): InventoryActionResult {
+  public commitExpiredTruckLoad(
+    productId: ProductId,
+    requestedQty: number,
+    source: 'expired' | 'damaged' = 'expired'
+  ): InventoryActionResult {
     const events: SimulationEvent[] = [];
     const product = this.products[productId];
     if (!product) return { ok: false, error: 'Produk tidak ditemukan.', qty: 0, events };
     if (!this.expiredTruckCallActive) {
-      return { ok: false, error: 'Belum ada panggilan truk retur/pemusnahan yang aktif.', qty: 0, events };
+      return { ok: false, error: 'Belum ada panggilan truk retur yang aktif.', qty: 0, events };
     }
-    if (!Number.isSafeInteger(requestedQty) || requestedQty <= 0 || requestedQty > product.stokKedaluwarsa) {
-      return { ok: false, error: 'Jumlah muatan melebihi stok expired yang tersedia di area.', qty: 0, events };
+    if (source === 'expired') {
+      const canReturn = product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori);
+      if (!canReturn) {
+        return { ok: false, error: 'Produk ini tidak memenuhi syarat retur dan harus ditangani K6.', qty: 0, events };
+      }
     }
-    product.stokKedaluwarsa -= requestedQty;
-    const canReturn = product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori);
-    const actionType: FlowEventType = canReturn ? 'RETUR_KE_SUPPLIER' : 'PEMUSNAHAN';
-    const actionLabel = canReturn ? 'Retur ke Supplier' : 'Pemusnahan';
-    const actionColor = canReturn ? '#0f766e' : '#b91c1c';
-    if (canReturn) product.totalRetur += requestedQty;
-    else product.totalPemusnahan += requestedQty;
+    const availableQty = source === 'damaged' ? product.stokRusak : product.stokKedaluwarsa;
+    if (!Number.isSafeInteger(requestedQty) || requestedQty <= 0 || requestedQty > availableQty) {
+      const stockLabel = source === 'damaged' ? 'barang rusak/salah kirim' : 'stok expired';
+      return { ok: false, error: `Jumlah muatan melebihi ${stockLabel} yang tersedia.`, qty: 0, events };
+    }
+    if (this.expiredTruckLoadQty + requestedQty > 100) {
+      return { ok: false, error: 'Kapasitas satu perjalanan truk retur maksimal 100 unit.', qty: 0, events };
+    }
+    if (source === 'damaged') product.stokRusak -= requestedQty;
+    else product.stokKedaluwarsa -= requestedQty;
+    this.expiredTruckLoadQty += requestedQty;
+    product.totalRetur += requestedQty;
     recalcProduct(product);
     this.promoteExpiredQueue();
+    this.recordManualFlowToLatestHistory('returTick', requestedQty);
     this.addLog(
-      actionType,
+      'RETUR_KE_SUPPLIER',
       productId,
       requestedQty,
-      `${requestedQty} unit ${product.config.nama} selesai dimuat untuk ${actionLabel.toLowerCase()}.`
+      `${requestedQty} unit ${product.config.nama} selesai dipindahkan K5 dari ${
+        source === 'damaged' ? 'area rusak/salah kirim' : 'area kedaluwarsa'
+      } ke truk retur.`
     );
-    this.emit(events, actionType, productId, requestedQty, actionLabel, actionColor);
+    this.emit(events, 'RETUR_KE_SUPPLIER', productId, requestedQty, 'Retur ke Supplier', '#0f766e');
     return { ok: true, qty: requestedQty, events };
   }
 
+  public commitExpiredWasteDisposal(productId: ProductId, requestedQty: number): InventoryActionResult {
+    const events: SimulationEvent[] = [];
+    const product = this.products[productId];
+    if (!product) return { ok: false, error: 'Produk tidak ditemukan.', qty: 0, events };
+    const canReturn = product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori);
+    if (canReturn) {
+      return { ok: false, error: 'Produk ini memenuhi syarat retur dan harus ditangani K5.', qty: 0, events };
+    }
+    if (!Number.isSafeInteger(requestedQty) || requestedQty <= 0 || requestedQty > product.stokKedaluwarsa) {
+      return { ok: false, error: 'Jumlah pembuangan melebihi stok expired yang tersedia di area.', qty: 0, events };
+    }
+
+    product.stokKedaluwarsa -= requestedQty;
+    product.stokTempatSampah += requestedQty;
+    product.totalPembuangan += requestedQty;
+    product.totalPemusnahan += requestedQty;
+    recalcProduct(product);
+    this.promoteExpiredQueue();
+    this.recordManualFlowToLatestHistory('pembuanganTick', requestedQty);
+    this.updateWasteTruckCall();
+    this.addLog(
+      'PEMBUANGAN_KE_TEMPAT_SAMPAH',
+      productId,
+      requestedQty,
+      `K6 selesai merusak kemasan dan memindahkan ${requestedQty} unit ${product.config.nama} ke tempat sampah.`
+    );
+    this.emit(events, 'PEMBUANGAN_KE_TEMPAT_SAMPAH', productId, requestedQty, 'Ke Tempat Sampah', '#b91c1c');
+    return { ok: true, qty: requestedQty, events };
+  }
+
+  public getWasteTruckManifest(): WasteTruckManifestItem[] {
+    return this.productIds
+      .map((productId) => this.products[productId])
+      .filter((product) => product.stokTempatSampah > 0)
+      .map((product) => ({
+        productId: product.config.id,
+        productName: product.config.nama,
+        qty: product.stokTempatSampah,
+      }));
+  }
+
+  public commitWasteTruckLoad(manifest: WasteTruckManifestItem[]): InventoryActionResult {
+    const events: SimulationEvent[] = [];
+    if (!this.wasteTruckCallActive) {
+      return { ok: false, error: 'Belum ada panggilan truk sampah yang aktif.', qty: 0, events };
+    }
+    if (!Array.isArray(manifest) || manifest.length === 0) {
+      return { ok: false, error: 'Tidak ada stok tempat sampah untuk diangkut.', qty: 0, events };
+    }
+    const seen = new Set<ProductId>();
+    let totalQty = 0;
+    for (const item of manifest) {
+      const product = this.products[item.productId];
+      if (
+        !product ||
+        seen.has(item.productId) ||
+        !Number.isSafeInteger(item.qty) ||
+        item.qty <= 0 ||
+        item.qty > product.stokTempatSampah
+      ) {
+        return { ok: false, error: 'Manifest truk sampah tidak valid atau stok telah berubah.', qty: 0, events };
+      }
+      seen.add(item.productId);
+      totalQty += item.qty;
+    }
+
+    for (const item of manifest) {
+      const product = this.products[item.productId];
+      product.stokTempatSampah -= item.qty;
+      product.totalSampahDiangkut += item.qty;
+      recalcProduct(product);
+      this.addLog(
+        'PENGANGKUTAN_SAMPAH',
+        item.productId,
+        item.qty,
+        `Truk Sampah selesai mengangkut ${item.qty} unit ${product.config.nama} dari tempat sampah.`
+      );
+      this.emit(events, 'PENGANGKUTAN_SAMPAH', item.productId, item.qty, 'Diangkut Truk Sampah', '#15803d');
+    }
+    this.recordManualFlowToLatestHistory('sampahDiangkutTick', totalQty);
+    return { ok: true, qty: totalQty, events };
+  }
+
+  public completeWasteTruckCall(): void {
+    this.wasteTruckCallActive = false;
+    this.updateWasteTruckCall();
+  }
+
+  public getReturnableExpiredQty(): number {
+    return this.productIds.reduce((total, productId) => {
+      const product = this.products[productId];
+      const canReturn = product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori);
+      return total + (canReturn ? product.stokKedaluwarsa : 0) + product.stokRusak;
+    }, 0);
+  }
+
   private updateExpiredTruckCall(): void {
-    if (!this.expiredTruckCallActive && computeAggregate(this.productIds, this.products).stokKedaluwarsa >= 320) {
+    const returnableQty = this.getReturnableExpiredQty();
+    if (!this.expiredTruckCallActive && returnableQty >= 100) {
       this.expiredTruckCallActive = true;
-      this.addLog('SISTEM', undefined, computeAggregate(this.productIds, this.products).stokKedaluwarsa,
-        'Truk Retur & Pemusnahan dipanggil otomatis: area kedaluwarsa mencapai 80% kapasitas.');
+      this.expiredTruckLoadQty = 0;
+      this.addLog('SISTEM', undefined, returnableQty,
+        'Truk Retur dipanggil otomatis: stok retur mencapai 100 unit.');
+    }
+  }
+
+  private updateWasteTruckCall(): void {
+    const wasteQty = computeAggregate(this.productIds, this.products).stokTempatSampah;
+    if (!this.wasteTruckCallActive && wasteQty >= 100) {
+      this.wasteTruckCallActive = true;
+      this.addLog('SISTEM', undefined, wasteQty,
+        'Truk Sampah dipanggil otomatis: stok tempat sampah mencapai 100 unit.');
     }
   }
 
@@ -828,6 +982,7 @@ export class SystemDynamicsEngine {
     last.stokKedaluwarsa = agg.stokKedaluwarsa;
     last.stokAntreanKedaluwarsa = agg.stokAntreanKedaluwarsa;
     last.stokRusak = agg.stokRusak;
+    last.stokTempatSampah = agg.stokTempatSampah;
     last.stokFisik = agg.stokFisik;
     last.totalMasukLayak = agg.totalMasukLayak;
     last.totalMasuk = agg.totalMasuk;
@@ -835,10 +990,21 @@ export class SystemDynamicsEngine {
     last.totalKeluar = agg.totalKeluar;
     last.totalKedaluwarsa = agg.totalKedaluwarsa;
     last.totalRusak = agg.totalRusak;
+    last.totalRetur = agg.totalRetur;
+    last.totalPembuangan = agg.totalPembuangan;
+    last.totalSampahDiangkut = agg.totalSampahDiangkut;
   }
 
   private recordManualFlowToLatestHistory(
-    field: 'barangMasukTick' | 'restockTick' | 'barangKeluarTick' | 'kedaluwarsaTick' | 'rusakTick',
+    field:
+      | 'barangMasukTick'
+      | 'restockTick'
+      | 'barangKeluarTick'
+      | 'kedaluwarsaTick'
+      | 'rusakTick'
+      | 'returTick'
+      | 'pembuanganTick'
+      | 'sampahDiangkutTick',
     qty: number
   ): void {
     const last = this.history[this.history.length - 1];
@@ -1349,6 +1515,7 @@ export class SystemDynamicsEngine {
     p.totalRusak += qty;
     p.lastDamagedTick = this.tick;
     recalcProduct(p);
+    this.updateExpiredTruckCall();
     this.recordManualFlowToLatestHistory('rusakTick', qty);
     this.emit(events, 'RUSAK', productId, qty, `Rusak ${p.config.nama}`, '#7c3aed', sourceLocation);
     this.addLog(
@@ -1535,18 +1702,25 @@ export class SystemDynamicsEngine {
       stokKedaluwarsa: agg.stokKedaluwarsa,
       stokAntreanKedaluwarsa: agg.stokAntreanKedaluwarsa,
       stokRusak: agg.stokRusak,
+      stokTempatSampah: agg.stokTempatSampah,
       stokFisik: agg.stokFisik,
       barangMasukTick: 0,
       restockTick,
       barangKeluarTick: 0,
       kedaluwarsaTick,
       rusakTick,
+      returTick: 0,
+      pembuanganTick: 0,
+      sampahDiangkutTick: 0,
       totalMasukLayak: agg.totalMasukLayak,
       totalMasuk: agg.totalMasuk,
       totalRestock: agg.totalRestock,
       totalKeluar: agg.totalKeluar,
       totalKedaluwarsa: agg.totalKedaluwarsa,
       totalRusak: agg.totalRusak,
+      totalRetur: agg.totalRetur,
+      totalPembuangan: agg.totalPembuangan,
+      totalSampahDiangkut: agg.totalSampahDiangkut,
     };
     this.history.push(point);
     if (this.history.length > 90) this.history.shift();
@@ -1556,7 +1730,7 @@ export class SystemDynamicsEngine {
 
   public serialize(): PersistedEngineState {
     return {
-      version: 4,
+      version: 5,
       tick: this.tick,
       simulationStartDate: this.simulationStartDate,
       seq: this.seq,
@@ -1576,11 +1750,13 @@ export class SystemDynamicsEngine {
       autoDeliveryCursor: this.autoDeliveryCursor,
       lastAutoProductId: this.lastAutoProductId,
       expiredTruckCallActive: this.expiredTruckCallActive,
+      expiredTruckLoadQty: this.expiredTruckLoadQty,
+      wasteTruckCallActive: this.wasteTruckCallActive,
     };
   }
 
   public hydrate(data: Partial<PersistedEngineState>): boolean {
-    if (!data || (data.version !== 2 && data.version !== 3 && data.version !== 4) || !Array.isArray(data.productIds) || !data.products) {
+    if (!data || (data.version !== 2 && data.version !== 3 && data.version !== 4 && data.version !== 5) || !Array.isArray(data.productIds) || !data.products) {
       return false;
     }
     if (data.productIds.length === 0) return false;
@@ -1614,6 +1790,7 @@ export class SystemDynamicsEngine {
       p.stokKedaluwarsa = Math.max(0, Math.floor(Number(p.stokKedaluwarsa) || 0));
       p.stokAntreanKedaluwarsa = Math.max(0, Math.floor(Number(p.stokAntreanKedaluwarsa) || 0));
       p.stokRusak = Math.max(0, Math.floor(Number(p.stokRusak) || 0));
+      p.stokTempatSampah = Math.max(0, Math.floor(Number(p.stokTempatSampah) || 0));
       p.warehouseBatches = data.version >= 3 && Array.isArray(p.warehouseBatches)
         ? p.warehouseBatches
         : p.stokGudang > 0
@@ -1636,6 +1813,8 @@ export class SystemDynamicsEngine {
       p.totalRusak = Number(p.totalRusak) || 0;
       p.totalRetur = Math.max(0, Math.floor(Number(p.totalRetur) || 0));
       p.totalPemusnahan = Math.max(0, Math.floor(Number(p.totalPemusnahan) || 0));
+      p.totalPembuangan = Math.max(0, Math.floor(Number(p.totalPembuangan) || 0));
+      p.totalSampahDiangkut = Math.max(0, Math.floor(Number(p.totalSampahDiangkut) || 0));
       const areaQty = Math.min(p.stokKedaluwarsa, Math.max(0, this.expiredCapacity - expiredAreaAssigned));
       p.stokAntreanKedaluwarsa += p.stokKedaluwarsa - areaQty;
       p.stokKedaluwarsa = areaQty;
@@ -1660,7 +1839,17 @@ export class SystemDynamicsEngine {
       recalcProduct(p);
     }
     this.history = Array.isArray(data.history) && data.history.length > 0
-      ? data.history.map((point) => ({ ...point, stokAntreanKedaluwarsa: Number(point.stokAntreanKedaluwarsa) || 0 }))
+      ? data.history.map((point) => ({
+          ...point,
+          stokAntreanKedaluwarsa: Number(point.stokAntreanKedaluwarsa) || 0,
+          stokTempatSampah: Number(point.stokTempatSampah) || 0,
+          returTick: Number(point.returTick) || 0,
+          pembuanganTick: Number(point.pembuanganTick) || 0,
+          sampahDiangkutTick: Number(point.sampahDiangkutTick) || 0,
+          totalRetur: Number(point.totalRetur) || 0,
+          totalPembuangan: Number(point.totalPembuangan) || 0,
+          totalSampahDiangkut: Number(point.totalSampahDiangkut) || 0,
+        }))
       : [];
     this.logs = Array.isArray(data.logs) ? data.logs : [];
     this.outboundHistory = Array.isArray(data.outboundHistory) ? data.outboundHistory : [];
@@ -1672,7 +1861,11 @@ export class SystemDynamicsEngine {
     this.damagedCapacity = Number(data.damagedCapacity) || DEFAULT_DAMAGED_CAPACITY;
     this.autoDeliveryCursor = Number(data.autoDeliveryCursor) || 0;
     this.lastAutoProductId = data.lastAutoProductId ?? null;
-    this.expiredTruckCallActive = Boolean(data.expiredTruckCallActive);
+    this.expiredTruckCallActive = Boolean(data.expiredTruckCallActive) && this.getReturnableExpiredQty() > 0;
+    this.expiredTruckLoadQty = this.expiredTruckCallActive
+      ? Math.min(100, Math.max(0, Math.floor(Number(data.expiredTruckLoadQty) || 0)))
+      : 0;
+    this.wasteTruckCallActive = Boolean(data.wasteTruckCallActive);
     this.shortageAlerts.clear();
     if (Array.isArray(data.shortageAlerts)) {
       for (const a of data.shortageAlerts) {
@@ -1694,23 +1887,31 @@ export class SystemDynamicsEngine {
           stokKedaluwarsa: agg.stokKedaluwarsa,
           stokAntreanKedaluwarsa: agg.stokAntreanKedaluwarsa,
           stokRusak: agg.stokRusak,
+          stokTempatSampah: agg.stokTempatSampah,
           stokFisik: agg.stokFisik,
           barangMasukTick: 0,
           restockTick: 0,
           barangKeluarTick: 0,
           kedaluwarsaTick: 0,
           rusakTick: 0,
+          returTick: 0,
+          pembuanganTick: 0,
+          sampahDiangkutTick: 0,
           totalMasukLayak: agg.totalMasukLayak,
           totalMasuk: agg.totalMasuk,
           totalRestock: agg.totalRestock,
           totalKeluar: agg.totalKeluar,
           totalKedaluwarsa: agg.totalKedaluwarsa,
           totalRusak: agg.totalRusak,
+          totalRetur: agg.totalRetur,
+          totalPembuangan: agg.totalPembuangan,
+          totalSampahDiangkut: agg.totalSampahDiangkut,
         },
       ];
     }
     this.syncLatestHistoryTotals();
     this.updateExpiredTruckCall();
+    this.updateWasteTruckCall();
     return true;
   }
 
@@ -1752,6 +1953,7 @@ export class SystemDynamicsEngine {
       logs: this.logs.slice(0, 100),
       params: { ...this.params },
       expiredTruckCallActive: this.expiredTruckCallActive,
+      wasteTruckCallActive: this.wasteTruckCallActive,
       selectedId,
       alertMessage: this.alertMessage,
     };

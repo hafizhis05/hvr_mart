@@ -10,6 +10,7 @@ import {
   StockLocation,
   ExpiredTruckManifestItem,
   TruckCratePayload,
+  WasteTruckManifestItem,
 } from '../types/inventory';
 import { FIXTURE_TO_DEFAULT_PRODUCT } from '../simulation/productCatalog';
 import { CASHIER_PROFILE } from '../simulation/staffCatalog';
@@ -77,6 +78,11 @@ export class SimulationStore {
 
   public getSnapshot(): SimulationSnapshot {
     return this.engine.snapshot(this.running, this.paused, this.speed, this.selectedId);
+  }
+
+  public getClockFraction(): number {
+    const interval = 4.2 / Math.max(0.25, this.speed);
+    return Math.min(1, Math.max(0, this.tickAccumSec / interval));
   }
 
   private notifyState(persist = true): void {
@@ -229,20 +235,50 @@ export class SimulationStore {
   }
 
   public getExpiredTruckManifest(): ExpiredTruckManifestItem[] {
+    let remaining = Math.max(0, 100 - this.engine.expiredTruckLoadQty);
+    const products = this.engine.productIds
+      .map((productId) => this.engine.products[productId])
+      .sort((a, b) => a.config.nama.localeCompare(b.config.nama));
+    const manifest: ExpiredTruckManifestItem[] = [];
+    for (const source of ['expired', 'damaged'] as const) {
+      for (const product of products) {
+        if (remaining === 0) break;
+        const canReturn = product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori);
+        if (source === 'expired' && !canReturn) continue;
+        const availableQty = source === 'damaged' ? product.stokRusak : product.stokKedaluwarsa;
+        if (availableQty <= 0) continue;
+        const qty = Math.min(availableQty, remaining);
+        manifest.push({
+          productId: product.config.id,
+          productName: product.config.nama,
+          qty,
+          canReturn: true,
+          source,
+        });
+        remaining -= qty;
+      }
+    }
+    return manifest;
+  }
+
+  public getExpiredWasteManifest(): ExpiredTruckManifestItem[] {
     return this.engine.productIds
       .map((productId) => this.engine.products[productId])
-      .filter((product) => product.stokKedaluwarsa > 0)
+      .filter((product) => {
+        const canReturn = product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori);
+        return !canReturn && product.stokKedaluwarsa > 0;
+      })
       .map((product) => ({
         productId: product.config.id,
         productName: product.config.nama,
         qty: product.stokKedaluwarsa,
-        canReturn: product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori),
+        canReturn: false,
       }))
-      .sort((a, b) => Number(b.canReturn) - Number(a.canReturn) || a.productName.localeCompare(b.productName));
+      .sort((a, b) => a.productName.localeCompare(b.productName));
   }
 
-  public commitExpiredTruckLoad(productId: ProductId, qty: number) {
-    const result = this.engine.commitExpiredTruckLoad(productId, qty);
+  public commitExpiredTruckLoad(productId: ProductId, qty: number, source: 'expired' | 'damaged' = 'expired') {
+    const result = this.engine.commitExpiredTruckLoad(productId, qty, source);
     if (result.ok) {
       this.emitEvents(result.events);
       this.notifyState(true);
@@ -252,6 +288,37 @@ export class SimulationStore {
 
   public completeExpiredTruckCall(): void {
     this.engine.completeExpiredTruckCall();
+    this.notifyState(true);
+  }
+
+  public commitExpiredWasteDisposal(productId: ProductId, qty: number) {
+    const result = this.engine.commitExpiredWasteDisposal(productId, qty);
+    if (result.ok) {
+      this.emitEvents(result.events);
+      this.notifyState(true);
+    }
+    return result;
+  }
+
+  public getWasteTruckManifest(): WasteTruckManifestItem[] {
+    return this.engine.getWasteTruckManifest();
+  }
+
+  public getWasteTruckCallActive(): boolean {
+    return this.engine.wasteTruckCallActive;
+  }
+
+  public commitWasteTruckLoad(manifest: WasteTruckManifestItem[]) {
+    const result = this.engine.commitWasteTruckLoad(manifest);
+    if (result.ok) {
+      this.emitEvents(result.events);
+      this.notifyState(true);
+    }
+    return result;
+  }
+
+  public completeWasteTruckCall(): void {
+    this.engine.completeWasteTruckCall();
     this.notifyState(true);
   }
 

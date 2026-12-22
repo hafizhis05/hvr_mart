@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { createCardboardTexture, createExpiredTruckSideTexture, createTruckSideTexture } from './textures';
+import {
+  createCardboardTexture,
+  createExpiredTruckSideTexture,
+  createTruckSideTexture,
+  createWasteTruckSideTexture,
+} from './textures';
 import { TRUCK_SIDE_LOADING_ANCHOR } from './layoutCoords';
 
 export interface TruckRig {
@@ -204,6 +209,32 @@ export function buildExpiredDeliveryTruck(maxAniso: number): ExpiredTruckRig {
     disposalCargoCrates.push(disposalCrate);
   }
   return { ...truck, returnCargoCrates, disposalCargoCrates };
+}
+
+export function buildWasteTruck(maxAniso: number): TruckRig {
+  const truck = buildDeliveryTruck(maxAniso);
+  truck.group.name = 'waste_truck';
+  const sideTexture = createWasteTruckSideTexture(maxAniso);
+  truck.group.traverse((object) => {
+    if (object.userData.selectableId === 'delivery_truck') {
+      object.userData.selectableId = 'waste_truck';
+    }
+    if (!(object instanceof THREE.Mesh)) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach((material) => {
+      if (!(material instanceof THREE.MeshStandardMaterial)) return;
+      if (material.color.getHex() === 0x2563eb) material.color.setHex(0x15803d);
+      if (object.name === 'truck_cargo_box' || object.name === 'truck_side_loading_door') {
+        material.map = sideTexture;
+        material.needsUpdate = true;
+      }
+      if (object.geometry.type === 'BoxGeometry' && object.material instanceof THREE.MeshStandardMaterial &&
+        object.material.color.getHex() === 0x93c5fd) {
+        material.color.setHex(0xbbf7d0);
+      }
+    });
+  });
+  return truck;
 }
 
 /**

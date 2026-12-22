@@ -28,7 +28,7 @@ const HVR_LOGO_URL = new URL('../../logo/logo.png', import.meta.url).href;
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: string }> = [
   { id: 'dashboard', label: 'Dashboard', icon: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>' },
   { id: 'visualisasi', label: 'Simulasi 3D', icon: '<path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path d="M3 7l9 5 9-5"/><path d="M12 22V12"/>' },
-  { id: 'karyawan', label: 'Karyawan (5)', icon: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 014-4h4a4 4 0 014 4v2"/><circle cx="17" cy="8" r="2.5"/><path d="M18 14a3 3 0 013 3v3"/>' },
+  { id: 'karyawan', label: 'Karyawan (6)', icon: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 014-4h4a4 4 0 014 4v2"/><circle cx="17" cy="8" r="2.5"/><path d="M18 14a3 3 0 013 3v3"/>' },
   { id: 'persediaan', label: 'Data Persediaan', icon: '<path d="M3 6h18M3 12h18M3 18h18"/>' },
   { id: 'barang_keluar', label: 'Barang Keluar (Kasir)', icon: '<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M12 11v6M9 14l3 3 3-3"/>' },
   { id: 'stock_flow', label: 'Stock and Flow', icon: '<rect x="3" y="4" width="6" height="6" rx="1"/><rect x="15" y="14" width="6" height="6" rx="1"/><path d="M9 7h4a2 2 0 012 2v5"/><path d="M13 12l2 2 2-2"/>' },
@@ -46,6 +46,11 @@ const CAMERA_BUTTONS: Array<{ id: CameraPreset; label: string }> = [
   { id: 'depan_truk', label: 'Truk' },
   { id: 'reset', label: 'Reset' },
 ];
+type CameraButtonId = CameraPreset | 'freecam' | 'k2';
+const EXTRA_CAMERA_BUTTONS: Array<{ id: CameraButtonId; label: string }> = [
+  { id: 'freecam', label: 'Freecam' },
+  { id: 'k2', label: 'Mode K2' },
+];
 
 const LOG_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'ALL', label: 'Semua' },
@@ -55,6 +60,8 @@ const LOG_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'KEDALUWARSA', label: 'Kedaluwarsa' },
   { id: 'RETUR_KE_SUPPLIER', label: 'Retur ke Supplier' },
   { id: 'PEMUSNAHAN', label: 'Pemusnahan' },
+  { id: 'PEMBUANGAN_KE_TEMPAT_SAMPAH', label: 'Ke Tempat Sampah' },
+  { id: 'PENGANGKUTAN_SAMPAH', label: 'Diangkut Truk Sampah' },
   { id: 'RUSAK', label: 'Rusak' },
   { id: 'SALAH_KIRIM', label: 'Salah Kirim' },
   { id: 'STOK_GUDANG_KURANG', label: 'Stok Kurang' },
@@ -65,7 +72,8 @@ const TEAM_META: Array<{ id: StaffTeam; label: string; color: string }> = [
   { id: 'RESTOCK', label: 'K2 · Restock', color: '#15803d' },
   { id: 'QC', label: 'K3 · Cek Expired & Rusak', color: '#ea580c' },
   { id: 'KASIR', label: 'K4 · Kasir', color: '#15803d' },
-  { id: 'RETUR_PEMUSNAHAN', label: 'K5 · Retur & Pemusnahan', color: '#c2410c' },
+  { id: 'RETUR_PEMUSNAHAN', label: 'K5 · Retur', color: '#c2410c' },
+  { id: 'PEMBUANGAN', label: 'K6 · Pembuangan', color: '#7f1d1d' },
 ];
 
 function fmtIdNum(n: number): string {
@@ -126,7 +134,7 @@ export class AppUI {
   private sidebarToggleBtn!: HTMLButtonElement;
   private navButtons = new Map<NavSection, HTMLButtonElement>();
   private speedButtons = new Map<number, HTMLButtonElement>();
-  private camButtons = new Map<CameraPreset, HTMLButtonElement>();
+  private camButtons = new Map<CameraButtonId, HTMLButtonElement>();
 
   constructor(root: HTMLElement, store: SimulationStore) {
     this.root = root;
@@ -236,7 +244,7 @@ export class AppUI {
 
                 <div class="viewport-badge">
                   <strong>Miniatur 3D HVR Mart</strong>
-                  <span> · 5 Karyawan Operasional · Klik rak / zona gudang</span>
+                  <span> · 6 Karyawan Operasional · Klik rak / zona gudang</span>
                 </div>
 
                 <div id="truck-status-badge" class="truck-status-badge" aria-live="polite"></div>
@@ -248,6 +256,15 @@ export class AppUI {
                     (c) =>
                       `<button type="button" class="cam-btn ${c.id === this.activeCam ? 'active' : ''}" data-cam="${c.id}">${c.label}</button>`
                   ).join('')}
+                  ${EXTRA_CAMERA_BUTTONS.map(
+                    (c) => `<button type="button" class="cam-btn" data-cam="${c.id}">${c.label}</button>`
+                  ).join('')}
+                  <label class="quality-control">Grafis
+                    <select id="graphics-quality" aria-label="Kualitas grafis">
+                      <option value="normal" selected>Normal</option>
+                      <option value="low">Rendah</option>
+                    </select>
+                  </label>
                 </div>
 
                 <aside id="inspector-card" class="inspector-card hidden" aria-live="polite"></aside>
@@ -315,7 +332,7 @@ export class AppUI {
       this.speedButtons.set(Number((el as HTMLElement).dataset.speed), el as HTMLButtonElement);
     });
     this.root.querySelectorAll('.cam-btn').forEach((el) => {
-      const cid = (el as HTMLElement).dataset.cam as CameraPreset;
+      const cid = (el as HTMLElement).dataset.cam as CameraButtonId;
       this.camButtons.set(cid, el as HTMLButtonElement);
     });
   }
@@ -373,10 +390,21 @@ export class AppUI {
 
     this.camButtons.forEach((btn, cid) => {
       btn.addEventListener('click', () => {
+        if (cid === 'freecam') {
+          this.scene?.toggleFreecam();
+          return;
+        }
+        if (cid === 'k2') {
+          this.scene?.toggleK2Mode();
+          return;
+        }
         this.activeCam = cid === 'reset' ? 'isometrik' : cid;
         this.camButtons.forEach((b, k) => b.classList.toggle('active', k === this.activeCam));
         this.scene?.setCameraPreset(cid);
       });
+    });
+    (this.root.querySelector('#graphics-quality') as HTMLSelectElement).addEventListener('change', (event) => {
+      this.scene?.setGraphicsQuality((event.currentTarget as HTMLSelectElement).value as 'low' | 'normal');
     });
 
     this.dockToggleEl.addEventListener('click', () => {
@@ -1085,7 +1113,7 @@ export class AppUI {
     }).join('');
 
     this.kpiStripEl.innerHTML = `
-      <div class="kpi-row-5">
+      <div class="kpi-row-6">
         <div class="kpi-card">
           <div class="kpi-label">Jenis / Stok Normal</div>
           <div class="kpi-value val-green">${agg.stokNormal}</div>
@@ -1111,6 +1139,11 @@ export class AppUI {
           <div class="kpi-value val-damaged">${agg.stokRusak}</div>
           <div class="kpi-sub">Gudang ungu (${cap.damagedUsed}/${cap.damagedCapacity})</div>
         </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tempat Sampah</div>
+          <div class="kpi-value val-danger">${agg.stokTempatSampah}</div>
+          <div class="kpi-sub">${cap.wasteTruckCallActive ? 'Truk Sampah dipanggil' : 'Menunggu pengangkutan'}</div>
+        </div>
       </div>
 
       <div class="kpi-row-4">
@@ -1132,7 +1165,7 @@ export class AppUI {
         </div>
       </div>
 
-      <div class="team-strip" aria-label="Ringkasan Aktivitas 5 Karyawan">
+      <div class="team-strip" aria-label="Ringkasan Aktivitas 6 Karyawan">
         ${teamSummary}
       </div>
     `;
@@ -1193,7 +1226,7 @@ export class AppUI {
       this.inspectorEl.innerHTML = `
         <div class="inspector-head">
           <div>
-            <div class="inspector-title">Truk Retur &amp; Pemusnahan</div>
+            <div class="inspector-title">Truk Retur</div>
             <div class="section-meta">${truck?.label ?? 'Menunggu panggilan'}</div>
           </div>
           <button type="button" class="inspector-close" id="ins-close" aria-label="Tutup">×</button>
@@ -1201,12 +1234,34 @@ export class AppUI {
         <div class="section-meta">Status: <strong class="mono">${truck?.state ?? 'WAITING'}</strong></div>
         <div class="inspector-stats">
           <div class="inspector-stat">
-            <div class="kpi-label">Retur ke Supplier</div>
+            <div class="kpi-label">Retur termuat</div>
             <div class="mono val-green" style="font-size:15px;font-weight:700">${truck?.returnQty ?? 0} unit</div>
           </div>
+        </div>
+      `;
+      this.inspectorEl.querySelector('#ins-close')?.addEventListener('click', () => this.store.selectObject(null));
+      return;
+    }
+
+    if (id === 'waste_truck') {
+      const truck = this.scene?.getWasteTruckSnapshot();
+      this.inspectorEl.innerHTML = `
+        <div class="inspector-head">
+          <div>
+            <div class="inspector-title">Truk Sampah</div>
+            <div class="section-meta">${truck?.label ?? 'Menunggu'}</div>
+          </div>
+          <button type="button" class="inspector-close" id="ins-close" aria-label="Tutup">×</button>
+        </div>
+        <div class="section-meta">Status: <strong class="mono">${truck?.state ?? 'WAITING'}</strong></div>
+        <div class="inspector-stats">
           <div class="inspector-stat">
-            <div class="kpi-label">Pemusnahan</div>
-            <div class="mono val-danger" style="font-size:15px;font-weight:700">${truck?.disposalQty ?? 0} unit</div>
+            <div class="kpi-label">Muatan terakhir</div>
+            <div class="mono val-green" style="font-size:15px;font-weight:700">${truck?.loadQty ?? 0} unit</div>
+          </div>
+          <div class="inspector-stat">
+            <div class="kpi-label">Stok tempat sampah</div>
+            <div class="mono val-danger" style="font-size:15px;font-weight:700">${snap.aggregate.stokTempatSampah} unit</div>
           </div>
         </div>
       `;
@@ -1267,13 +1322,9 @@ export class AppUI {
       else if (z.id === 'expired_zone') val = `${snap.aggregate.stokKedaluwarsa} / ${snap.capacity.expiredCapacity} unit`;
       else if (z.id === 'expired_loading_dock') {
         const truck = this.scene?.getExpiredTruckSnapshot();
-        val = `Retur ${truck?.returnQty ?? 0} · Pemusnahan ${truck?.disposalQty ?? 0} · ${truck?.label ?? 'Menunggu panggilan'}`;
+        val = `Retur ${truck?.returnQty ?? 0} · ${truck?.label ?? 'Menunggu panggilan'}`;
       } else if (z.id === 'destruction_container') {
-        const disposalQty = snap.productIds.reduce((total, productId) => {
-          const product = snap.products[productId];
-          return total + (product && !product.config.canReturn ? product.stokKedaluwarsa : 0);
-        }, 0);
-        val = `${disposalQty} unit menunggu pemusnahan`;
+        val = `${snap.aggregate.stokTempatSampah} unit menunggu diangkut`;
       }
       else if (z.id === 'staff_corridor')
         val = `${snap.aggregate.totalRestock + snap.aggregate.stokRusak + snap.aggregate.stokKedaluwarsa} unit`;
@@ -1321,8 +1372,8 @@ export class AppUI {
       this.pagePanelEl.innerHTML = `
         <div class="page-header">
           <div>
-            <div class="page-title">Aktivitas 5 Karyawan</div>
-            <div class="page-sub">K1 Penerimaan Barang · K2 Restock Rak · K3 Pemeriksaan Kedaluwarsa &amp; Rusak · K5 Retur &amp; Pemusnahan · K4 Kasir</div>
+            <div class="page-title">Aktivitas 6 Karyawan</div>
+            <div class="page-sub">K1 Penerimaan Barang · K2 Restock Rak · K3 Pemeriksaan Kedaluwarsa &amp; Rusak · K5 Retur · K6 Pembuangan · K4 Kasir</div>
           </div>
         </div>
         <div class="staff-grid">
@@ -1474,7 +1525,7 @@ export class AppUI {
                         <td data-label="Aturan Retur &amp; Hampir Expired">
                           <select data-returnable data-pid="${id}" aria-label="Status retur ${escapeHtml(p.config.nama)}">
                             <option value="true" ${p.config.canReturn ? 'selected' : ''}>Bisa diretur</option>
-                            <option value="false" ${p.config.canReturn ? '' : 'selected'}>Pemusnahan</option>
+                            <option value="false" ${p.config.canReturn ? '' : 'selected'}>Tidak dapat diretur (pembuangan)</option>
                           </select>
                           <label class="section-meta">Hampir expired dalam
                             <input type="number" data-near-expiry-days data-pid="${id}" min="0" max="3650" value="${p.config.nearExpiryDays ?? 30}" style="width:68px" /> hari
@@ -1756,7 +1807,7 @@ export class AppUI {
         <div class="page-header">
           <div>
             <div class="page-title">Diagram Stock and Flow — System Dynamics</div>
-            <div class="page-sub">4 stok dan flow keluar Kasir, Retur ke Supplier, serta Pemusnahan</div>
+            <div class="page-sub">5 stok dan flow keluar Kasir, Retur ke Supplier, Pembuangan, serta Pengangkutan Sampah</div>
           </div>
         </div>
 
@@ -1804,8 +1855,10 @@ export class AppUI {
             <text x="488" y="168" text-anchor="middle" font-size="10" font-weight="700" fill="#7c3aed">Rusak Kemasan</text>
             <path d="M 560 264 L 560 280 L 600 280 L 600 300" fill="none" stroke="#0f766e" stroke-width="2.5" marker-end="url(#arr-teal)"/>
             <text x="590" y="294" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f766e">Retur (${agg.totalRetur})</text>
-            <path d="M 670 264 L 670 280 L 845 280 L 845 300" fill="none" stroke="#b91c1c" stroke-width="2.5" marker-end="url(#arr-red)"/>
-            <text x="805" y="294" text-anchor="middle" font-size="9.5" font-weight="700" fill="#b91c1c">Pemusnahan (${agg.totalPemusnahan})</text>
+            <line x1="710" y1="227" x2="735" y2="227" stroke="#b91c1c" stroke-width="2.5" marker-end="url(#arr-red)"/>
+            <text x="722" y="216" text-anchor="middle" font-size="8" font-weight="700" fill="#b91c1c">K6</text>
+            <path d="M 847 264 L 847 300" fill="none" stroke="#15803d" stroke-width="2.5" marker-end="url(#arr-green)"/>
+            <text x="847" y="288" text-anchor="middle" font-size="8.5" font-weight="700" fill="#15803d">Diangkut (${agg.totalSampahDiangkut})</text>
 
             <rect x="20" y="50" width="145" height="76" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
             <text x="92" y="80" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1d4ed8">PEMASOK (TRUK)</text>
@@ -1835,9 +1888,13 @@ export class AppUI {
             <text x="605" y="320" text-anchor="middle" font-size="10.5" font-weight="800" fill="#0f766e">RETUR KE SUPPLIER</text>
             <text x="605" y="338" text-anchor="middle" font-size="9.5" fill="#475569">K5 · ${agg.totalRetur} unit</text>
 
-            <rect x="735" y="300" width="225" height="48" rx="8" fill="#fef2f2" stroke="#b91c1c" stroke-width="2"/>
-            <text x="847" y="320" text-anchor="middle" font-size="10.5" font-weight="800" fill="#b91c1c">PEMUSNAHAN</text>
-            <text x="847" y="338" text-anchor="middle" font-size="9.5" fill="#475569">K5 · ${agg.totalPemusnahan} unit</text>
+            <rect x="735" y="190" width="225" height="74" rx="10" fill="#f0fdf4" stroke="#15803d" stroke-width="2.2"/>
+            <text x="847" y="216" text-anchor="middle" font-size="10.5" font-weight="700" fill="#166534">STOK TEMPAT SAMPAH</text>
+            <text x="847" y="244" text-anchor="middle" font-size="20" font-weight="800" font-family="IBM Plex Mono, monospace" fill="#15803d">${agg.stokTempatSampah}</text>
+
+            <rect x="735" y="300" width="225" height="48" rx="8" fill="#ecfdf3" stroke="#15803d" stroke-width="2"/>
+            <text x="847" y="320" text-anchor="middle" font-size="10.5" font-weight="800" fill="#166534">DIANGKUT TRUK SAMPAH</text>
+            <text x="847" y="338" text-anchor="middle" font-size="9.5" fill="#475569">${agg.totalSampahDiangkut} unit</text>
           </svg>
         </div>
 
@@ -1847,7 +1904,8 @@ export class AppUI {
             <div class="sd-eq" style="margin-top:8px">
               StokNormalGudang = GudangSebelumnya + BarangMasukLayak - Restock<br/>
               StokNormalEtalase = EtalaseSebelumnya + Restock - BarangKeluar - Kedaluwarsa - Rusak<br/>
-              StokKedaluwarsa(t) = StokKedaluwarsa(t-1) + Masuk Gudang/Etalase/Antrean - Retur - Pemusnahan<br/>
+              StokKedaluwarsa(t) = StokKedaluwarsa(t-1) + Masuk Gudang/Etalase/Antrean - Retur - Pembuangan<br/>
+              StokTempatSampah(t) = StokTempatSampah(t-1) + Pembuangan K6 - Diangkut Truk Sampah<br/>
               Antrean(t) = Antrean(t-1) + Expired tidak tertampung - Antrean masuk area<br/>
               StokRusak = RusakSebelumnya + BarangRusak / SalahKirim<br/>
               FlowOut (BarangKeluar) = Dicatat manual melalui menu Kasir (${agg.totalKeluar} unit)<br/>
@@ -1925,17 +1983,18 @@ export class AppUI {
         <div class="page-header">
           <div>
             <div class="page-title">Grafik Persediaan Real-Time</div>
-            <div class="page-sub">Data Simulasi · Flow Kasir, Retur ke Supplier, dan Pemusnahan</div>
+            <div class="page-sub">Data Simulasi · Flow Kasir, Retur, Pembuangan, dan Pengangkutan Sampah</div>
           </div>
         </div>
         <div class="card-white">
-          <div class="card-title">Perubahan 4 Variabel Stok</div>
+          <div class="card-title">Perubahan 5 Variabel Stok</div>
           <canvas id="chart-stock-lines" class="chart-canvas"></canvas>
           <div class="chart-legend">
             <span class="legend-item"><i class="legend-swatch" style="background:#166534"></i>Stok Normal Gudang</span>
             <span class="legend-item"><i class="legend-swatch" style="background:#22c55e"></i>Stok Normal Etalase</span>
             <span class="legend-item"><i class="legend-swatch" style="background:#ea580c"></i>Kedaluwarsa</span>
             <span class="legend-item"><i class="legend-swatch" style="background:#7c3aed"></i>Rusak / Salah Kirim</span>
+            <span class="legend-item"><i class="legend-swatch" style="background:#15803d"></i>Tempat Sampah</span>
           </div>
         </div>
         <div class="grid-2">
@@ -1968,7 +2027,8 @@ export class AppUI {
           kedaluwarsa: agg.totalKedaluwarsa,
           rusak: agg.totalRusak,
           retur: agg.totalRetur,
-          pemusnahan: agg.totalPemusnahan,
+          pembuangan: agg.totalPembuangan,
+          sampahDiangkut: agg.totalSampahDiangkut,
         });
       }
       if (compC) drawProductComparisonChart(compC, snap.productIds, snap.products);
@@ -1993,6 +2053,8 @@ export class AppUI {
         SALAH_KIRIM: '#7c3aed',
         RETUR_KE_SUPPLIER: '#0f766e',
         PEMUSNAHAN: '#b91c1c',
+        PEMBUANGAN_KE_TEMPAT_SAMPAH: '#b91c1c',
+        PENGANGKUTAN_SAMPAH: '#15803d',
         PERINGATAN_ROP: '#ca8a04',
         SISTEM: '#475569',
       };
@@ -2092,12 +2154,14 @@ export class AppUI {
           </div>
         </div>
         <div class="card-white">
-          <div class="card-title">Identitas 5 Karyawan</div>
+          <div class="card-title">Identitas 6 Karyawan</div>
           <div class="staff-grid" style="margin-top:10px">
             <div class="inspector-stat"><strong class="val-inbound">Biru — K1 Budi (Penerimaan)</strong><div class="section-meta">Menunggu truk tiba &amp; pintu terbuka, membongkar kardus satu per satu ke Area Penerimaan.</div></div>
             <div class="inspector-stat"><strong class="val-green">Hijau — K2 Andi (Restock)</strong><div class="section-meta">Memeriksa rak kosong/menipis &amp; mengisi ulang dari Gudang Stok Normal.</div></div>
             <div class="inspector-stat"><strong class="val-expired">Oranye — K3 Sari (QC)</strong><div class="section-meta">Memeriksa kedaluwarsa, kerusakan &amp; salah kirim lalu memisahkan ke rak khusus.</div></div>
-            <div class="inspector-stat"><strong style="color:#c2410c">Merah bata — K5 Rina (Retur &amp; Pemusnahan)</strong><div class="section-meta">Menyortir stok kedaluwarsa, merusak kemasan yang tidak dapat diretur, lalu memuat barang ke truk khusus.</div></div>
+            <div class="inspector-stat"><strong style="color:#c2410c">Merah bata — K5 Rina (Retur)</strong><div class="section-meta">Memindahkan produk kedaluwarsa yang dapat diretur ke supplier; muatan maksimal 100 unit per perjalanan.</div></div>
+            <div class="inspector-stat"><strong style="color:#7f1d1d">Merah gelap — K6 Dewi (Pembuangan)</strong><div class="section-meta">Membawa produk yang tidak dapat diretur ke tempat sampah, merusak kemasan, dan mencatat stok sampah setelah selesai.</div></div>
+            <div class="inspector-stat"><strong style="color:#15803d">Hijau — Truk Sampah</strong><div class="section-meta">Mengangkut isi tempat sampah ketika mencapai 100 unit melalui jalur terpisah.</div></div>
             <div class="inspector-stat"><strong class="val-green">Hijau — K4 ${escapeHtml(CASHIER_PROFILE?.nama || 'Kasir belum ditetapkan')} (Kasir)</strong><div class="section-meta">Melayani transaksi penjualan dan mencatat barang keluar di Area Kasir / Checkout.</div></div>
           </div>
         </div>

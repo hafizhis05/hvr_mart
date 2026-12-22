@@ -13,10 +13,13 @@ import {
   TruckDeliveryState,
   TruckStatusSnapshot,
   ExpiredTruckStatusSnapshot,
+  WasteTruckManifestItem,
+  WasteTruckState,
+  WasteTruckStatusSnapshot,
 } from '../types/inventory';
 import {
   BUILDING,
-  DESTRUCTION_CONTAINER_POSITION,
+  DAMAGED_AREA_PICKUP_POINT,
   EXPIRED_ACCESS_DOOR_APPROACH,
   EXPIRED_ACCESS_OUTSIDE_DOOR,
   EXPIRED_ACCESS_TO_CONTAINER_ROUTE,
@@ -32,6 +35,8 @@ import {
   TRUCK_PATH,
   TRUCK_SIDE_LOADING_ANCHOR,
   TRUCK_SIDE_WORKER_STANDOFF,
+  WASTE_TRUCK_DOCK_YAW,
+  WASTE_TRUCK_PATH,
   ZONE_CENTERS,
 } from '../models/layoutCoords';
 import { CharacterRig, ExpiredTruckRig, TruckRig } from '../models/actorsAndTruck';
@@ -88,7 +93,7 @@ export interface FloatingCallout {
   maxLife: number;
 }
 
-// Three stock-flow employees; the checkout cashier is managed by HvrMartScene.
+// Stock-flow employees; the checkout cashier is managed by HvrMartScene.
 export const STAFF_PROFILES: StaffProfile[] = [
   {
     id: 1,
@@ -125,10 +130,20 @@ export const STAFF_PROFILES: StaffProfile[] = [
     kode: 'K5',
     nama: 'Rina',
     tim: 'RETUR_PEMUSNAHAN',
-    timLabel: 'Retur & Pemusnahan',
-    peran: 'Menyortir barang kedaluwarsa, merusak kemasan yang tidak dapat diretur, lalu memuatnya ke truk.',
+    timLabel: 'Retur ke Supplier',
+    peran: 'Memindahkan produk kedaluwarsa yang dapat diretur ke truk retur.',
     warna: '#c2410c',
     home: new THREE.Vector3(EXPIRED_AREA_STAFF_HOME.x, EXPIRED_AREA_STAFF_HOME.y, EXPIRED_AREA_STAFF_HOME.z),
+  },
+  {
+    id: 6,
+    kode: 'K6',
+    nama: 'Dewi',
+    tim: 'PEMBUANGAN',
+    timLabel: 'Pembuangan',
+    peran: 'Membawa produk kedaluwarsa yang tidak dapat diretur, merusak kemasan, lalu membuangnya ke tempat sampah.',
+    warna: '#7f1d1d',
+    home: new THREE.Vector3(-5.5, BUILDING.floorY, -4.85),
   },
 ];
 
@@ -211,8 +226,15 @@ const TRUCK_STATE_LABELS: Record<TruckDeliveryState, string> = {
 const EXPIRED_TRUCK_STATE_LABELS: Record<ExpiredTruckState, string> = {
   WAITING: 'Menunggu panggilan',
   ARRIVING: 'Truk retur sedang datang',
-  LOADING: 'Memuat retur & pemusnahan',
-  DEPARTING: 'Truk retur & pemusnahan berangkat',
+  LOADING: 'Memuat retur',
+  DEPARTING: 'Truk retur berangkat',
+};
+
+const WASTE_TRUCK_STATE_LABELS: Record<WasteTruckState, string> = {
+  WAITING: 'Menunggu',
+  ARRIVING: 'Datang',
+  LOADING: 'Mengangkut',
+  DEPARTING: 'Berangkat',
 };
 
 export interface TruckCallbacks {
@@ -222,13 +244,24 @@ export interface TruckCallbacks {
   onReceivingCratesChange?: (count: number) => void;
   getExpiredTruckCallActive: () => boolean;
   getExpiredTruckManifest: () => ExpiredTruckManifestItem[];
-  commitExpiredTruckLoad: (productId: string, qty: number) => { ok: boolean; qty: number; error?: string };
+  commitExpiredTruckLoad: (
+    productId: string,
+    qty: number,
+    source?: ExpiredTruckManifestItem['source']
+  ) => { ok: boolean; qty: number; error?: string };
   completeExpiredTruckCall: () => void;
+  getExpiredWasteManifest: () => ExpiredTruckManifestItem[];
+  commitExpiredWasteDisposal: (productId: string, qty: number) => { ok: boolean; qty: number; error?: string };
+  getWasteTruckCallActive: () => boolean;
+  getWasteTruckManifest: () => WasteTruckManifestItem[];
+  commitWasteTruckLoad: (manifest: WasteTruckManifestItem[]) => { ok: boolean; qty: number; error?: string };
+  completeWasteTruckCall: () => void;
 }
 
 export class AnimationManager {
   private truck: TruckRig;
   private expiredTruck: ExpiredTruckRig;
+  private wasteTruck: TruckRig;
   private dockShutter: THREE.Mesh;
   private destructionPackage: THREE.Mesh;
   private cb: TruckCallbacks;
@@ -250,13 +283,10 @@ export class AnimationManager {
   private expiredTruckState: ExpiredTruckState = 'WAITING';
   private expiredTruckDoorClosing = false;
   private expiredReturnQty = 0;
-  private expiredDisposalQty = 0;
   private expiredWorkerPhase:
     | 'waiting'
     | 'to_expired'
     | 'sorting'
-    | 'to_container'
-    | 'damaging'
     | 'to_truck'
     | 'loading'
     | 'returning' = 'waiting';
@@ -265,7 +295,19 @@ export class AnimationManager {
   private expiredWorkerWalkPhase = 0;
   private expiredWorkerWaypoints: THREE.Vector3[] = [];
   private expiredWorkerWaypointIndex = 0;
-  private expiredWorkerError: string | null = null;
+  private wasteTruckState: WasteTruckState = 'WAITING';
+  private wasteTruckLoadTimer = 0;
+  private wasteTruckLoadCommitted = false;
+  private wasteTruckDoorClosing = false;
+  private wasteTruckLoadQty = 0;
+  private disposalWorkerPhase: 'waiting' | 'to_expired' | 'sorting' | 'to_container' | 'damaging' | 'returning' = 'waiting';
+  private disposalWorkerTimer = 0;
+  private disposalWorkerItem: ExpiredTruckManifestItem | null = null;
+  private disposalWorkerWalkPhase = 0;
+  private disposalWorkerWaypoints: THREE.Vector3[] = [];
+  private disposalWorkerWaypointIndex = 0;
+  private expiredAreaWorker: string | null = null;
+  private k2ManualMode = false;
 
   // Karyawan 1 sub-phase (strictly gated by truckState READY_TO_UNLOAD / UNLOADING!)
   private k1Phase: 'waiting' | 'to_truck' | 'picking' | 'carrying_to_dock' | 'dropping' | 'returning' = 'waiting';
@@ -275,6 +317,7 @@ export class AnimationManager {
   constructor(
     truck: TruckRig,
     expiredTruck: ExpiredTruckRig,
+    wasteTruck: TruckRig,
     dockShutter: THREE.Mesh,
     destructionPackage: THREE.Mesh,
     staffRigs: CharacterRig[],
@@ -282,6 +325,7 @@ export class AnimationManager {
   ) {
     this.truck = truck;
     this.expiredTruck = expiredTruck;
+    this.wasteTruck = wasteTruck;
     this.dockShutter = dockShutter;
     this.destructionPackage = destructionPackage;
     this.cb = cb;
@@ -295,6 +339,10 @@ export class AnimationManager {
     this.expiredTruck.group.position.set(EXPIRED_TRUCK_PATH.spawn.x, EXPIRED_TRUCK_PATH.spawn.y, EXPIRED_TRUCK_PATH.spawn.z);
     this.expiredTruck.group.rotation.y = EXPIRED_TRUCK_DOCK_YAW;
     this.syncExpiredTruckCargoVisuals();
+    this.wasteTruck.group.visible = false;
+    this.wasteTruck.group.position.set(WASTE_TRUCK_PATH.spawn.x, WASTE_TRUCK_PATH.spawn.y, WASTE_TRUCK_PATH.spawn.z);
+    this.wasteTruck.group.rotation.y = WASTE_TRUCK_DOCK_YAW;
+    this.syncWasteTruckCargoVisuals(0);
     this.cb.onReceivingCratesChange?.(this.receivingStackCount);
 
     STAFF_PROFILES.forEach((profile, idx) => {
@@ -310,12 +358,16 @@ export class AnimationManager {
           idx === 0
             ? 'Menunggu kedatangan truk pemasok di area penerimaan'
             : profile.tim === 'RETUR_PEMUSNAHAN'
-            ? 'Menunggu panggilan truk retur dan pemusnahan'
+            ? 'Menunggu panggilan truk retur'
+            : profile.tim === 'PEMBUANGAN'
+            ? 'Menunggu produk kedaluwarsa yang tidak dapat diretur'
             : 'Standby operasional',
         lokasi:
           idx === 0
             ? 'Area Penerimaan'
             : profile.tim === 'RETUR_PEMUSNAHAN'
+            ? 'Gudang Barang Kedaluwarsa'
+            : profile.tim === 'PEMBUANGAN'
             ? 'Gudang Barang Kedaluwarsa'
             : idx === 1
             ? 'Gudang Stok Normal'
@@ -336,9 +388,13 @@ export class AnimationManager {
 
   private syncExpiredTruckCargoVisuals(): void {
     const returnCrates = Math.min(this.expiredTruck.returnCargoCrates.length, Math.ceil(this.expiredReturnQty / 40));
-    const disposalCrates = Math.min(this.expiredTruck.disposalCargoCrates.length, Math.ceil(this.expiredDisposalQty / 40));
     this.expiredTruck.returnCargoCrates.forEach((mesh, index) => (mesh.visible = index < returnCrates));
-    this.expiredTruck.disposalCargoCrates.forEach((mesh, index) => (mesh.visible = index < disposalCrates));
+    this.expiredTruck.disposalCargoCrates.forEach((mesh) => (mesh.visible = false));
+  }
+
+  private syncWasteTruckCargoVisuals(qty: number): void {
+    const count = Math.min(this.wasteTruck.cargoCrates.length, Math.ceil(qty / 40));
+    this.wasteTruck.cargoCrates.forEach((mesh, index) => (mesh.visible = index < count));
   }
 
   public getTruckSnapshot(): TruckStatusSnapshot {
@@ -359,7 +415,15 @@ export class AnimationManager {
       state: this.expiredTruckState,
       label: EXPIRED_TRUCK_STATE_LABELS[this.expiredTruckState],
       returnQty: this.expiredReturnQty,
-      disposalQty: this.expiredDisposalQty,
+      disposalQty: 0,
+    };
+  }
+
+  public getWasteTruckSnapshot(): WasteTruckStatusSnapshot {
+    return {
+      state: this.wasteTruckState,
+      label: WASTE_TRUCK_STATE_LABELS[this.wasteTruckState],
+      loadQty: this.wasteTruckLoadQty,
     };
   }
 
@@ -378,6 +442,23 @@ export class AnimationManager {
     }));
   }
 
+  public setK2ManualMode(enabled: boolean): void {
+    if (this.k2ManualMode === enabled) return;
+    this.k2ManualMode = enabled;
+    const worker = this.staff[1];
+    if (!worker) return;
+    worker.rig.group.visible = !enabled;
+    if (enabled) {
+      worker.status = 'Sedang bekerja';
+      worker.aktivitas = 'Dikendalikan pengguna dalam mode orang pertama K2';
+      worker.lokasi = 'Area toko / gudang';
+    } else {
+      worker.status = worker.task ? 'Sedang bekerja' : 'Menunggu tugas';
+      worker.aktivitas = worker.task?.aktivitasLabel ?? 'Memantau stok rak kosong/menipis';
+      worker.lokasi = worker.task?.lokasiKerja ?? 'Gudang Stok Normal';
+    }
+  }
+
   public addCallout(worldPos: THREE.Vector3, text: string, color: string, duration = 2.4): void {
     if (this.callouts.length > 7) this.callouts.shift();
     this.callouts.push({
@@ -393,7 +474,7 @@ export class AnimationManager {
   public handleEvents(events: SimulationEvent[]): void {
     for (const ev of events) {
       if ((ev.type === 'RESTOCK_BERHASIL' || ev.type === 'RESTOCK') && ev.fixtureId) {
-        if (this.restockQueue.length < 8) {
+        if (!this.k2ManualMode && this.restockQueue.length < 8) {
           this.restockQueue.push(this.buildRestockTask(ev.fixtureId, true));
         }
       } else if (ev.type === 'STOK_GUDANG_KURANG' && ev.fixtureId) {
@@ -644,12 +725,14 @@ export class AnimationManager {
     this.updateKaryawan1(dt);
 
     // 3. Update Karyawan 2 (Restock) & Karyawan 3 (Cek Kedaluwarsa & Rusak)
-    this.updateGenericWorker(this.staff[1], this.restockQueue, dt);
+    if (!this.k2ManualMode) this.updateGenericWorker(this.staff[1], this.restockQueue, dt);
     this.updateGenericWorker(this.staff[2], this.qcQueue, dt);
 
-    // K5 and the return/disposal truck have independent state from inbound operations.
+    // Expired-stock trucks and handlers remain separate from inbound operations.
     this.updateExpiredTruckStateMachine(dt);
+    this.updateWasteTruckStateMachine(dt);
     this.updateExpiredHandlingWorker(dt);
+    this.updateDisposalWorker(dt);
   }
 
   private updateExpiredTruckStateMachine(dt: number): void {
@@ -662,7 +745,6 @@ export class AnimationManager {
         truck.group.visible = false;
         if (this.cb.getExpiredTruckCallActive()) {
           this.expiredReturnQty = 0;
-          this.expiredDisposalQty = 0;
           this.expiredTruckDoorClosing = false;
           this.syncExpiredTruckCargoVisuals();
           position.set(EXPIRED_TRUCK_PATH.spawn.x, EXPIRED_TRUCK_PATH.spawn.y, EXPIRED_TRUCK_PATH.spawn.z);
@@ -736,6 +818,97 @@ export class AnimationManager {
     }
   }
 
+  private updateWasteTruckStateMachine(dt: number): void {
+    const truck = this.wasteTruck;
+    const position = truck.group.position;
+    const driveSpeed = 7.0;
+
+    switch (this.wasteTruckState) {
+      case 'WAITING':
+        truck.group.visible = false;
+        if (this.cb.getWasteTruckCallActive()) {
+          this.wasteTruckLoadTimer = 0.8;
+          this.wasteTruckLoadCommitted = false;
+          this.wasteTruckDoorClosing = false;
+          this.wasteTruckLoadQty = 0;
+          this.syncWasteTruckCargoVisuals(0);
+          position.set(WASTE_TRUCK_PATH.spawn.x, WASTE_TRUCK_PATH.spawn.y, WASTE_TRUCK_PATH.spawn.z);
+          truck.group.rotation.y = WASTE_TRUCK_DOCK_YAW;
+          truck.sideDoor.position.y = 1.82;
+          truck.sideDoor.visible = true;
+          truck.group.visible = true;
+          this.wasteTruckState = 'ARRIVING';
+        }
+        break;
+
+      case 'ARRIVING': {
+        truck.wheels.forEach((wheel) => (wheel.rotation.x -= dt * 7));
+        const remaining = Math.max(0, WASTE_TRUCK_PATH.dockStop.z - position.z);
+        const travel = Math.min(remaining, driveSpeed * dt);
+        position.z += travel;
+        if (remaining - travel <= 0.02) {
+          position.z = WASTE_TRUCK_PATH.dockStop.z;
+          this.wasteTruckState = 'LOADING';
+          this.addCallout(new THREE.Vector3(position.x, 3.4, position.z + 1.6), 'TRUK SAMPAH TIBA', '#15803d', 2.8);
+        }
+        break;
+      }
+
+      case 'LOADING':
+        if (!this.wasteTruckLoadCommitted) {
+          truck.sideDoor.position.y = THREE.MathUtils.damp(truck.sideDoor.position.y, 3.3, 5.5, dt);
+          if (truck.sideDoor.position.y >= 3.15) {
+            this.wasteTruckLoadTimer -= dt;
+            if (this.wasteTruckLoadTimer <= 0) {
+              const manifest = this.cb.getWasteTruckManifest();
+              if (manifest.length > 0) {
+                const result = this.cb.commitWasteTruckLoad(manifest);
+                if (!result.ok) {
+                  this.addCallout(
+                    new THREE.Vector3(position.x, 3.4, position.z + 1.6),
+                    'GAGAL MENGANGKUT',
+                    '#dc2626',
+                    3.5
+                  );
+                } else {
+                  this.wasteTruckLoadQty = result.qty;
+                  this.syncWasteTruckCargoVisuals(result.qty);
+                  this.addCallout(
+                    new THREE.Vector3(position.x, 3.4, position.z + 1.6),
+                    `SAMPAH ${result.qty} UNIT DIANGKUT`,
+                    '#15803d',
+                    2.8
+                  );
+                }
+              }
+              this.wasteTruckLoadCommitted = true;
+              this.wasteTruckDoorClosing = true;
+            }
+          }
+        } else if (this.wasteTruckDoorClosing) {
+          truck.sideDoor.position.y = THREE.MathUtils.damp(truck.sideDoor.position.y, 1.82, 5.5, dt);
+          if (truck.sideDoor.position.y <= 1.9) {
+            truck.sideDoor.position.y = 1.82;
+            truck.group.rotation.y = Math.PI;
+            this.wasteTruckDoorClosing = false;
+            this.wasteTruckState = 'DEPARTING';
+          }
+        }
+        break;
+
+      case 'DEPARTING':
+        truck.wheels.forEach((wheel) => (wheel.rotation.x -= dt * 7));
+        position.z = Math.max(WASTE_TRUCK_PATH.despawn.z, position.z - driveSpeed * dt);
+        if (position.z <= WASTE_TRUCK_PATH.despawn.z) {
+          truck.group.visible = false;
+          this.wasteTruckState = 'WAITING';
+          this.wasteTruckDoorClosing = false;
+          this.cb.completeWasteTruckCall();
+        }
+        break;
+    }
+  }
+
   private setExpiredWorkerPath(waypoints: THREE.Vector3[]): void {
     this.expiredWorkerWaypoints = waypoints;
     this.expiredWorkerWaypointIndex = 0;
@@ -745,42 +918,41 @@ export class AnimationManager {
     const worker = this.staff.find((staff) => staff.profile.tim === 'RETUR_PEMUSNAHAN');
     if (!worker) return;
     const position = worker.rig.group.position;
-
-    if (this.expiredWorkerError) {
-      worker.status = 'Menunggu tugas';
-      worker.aktivitas = this.expiredWorkerError;
-      worker.lokasi = 'Titik Muat Retur & Pemusnahan';
-      return;
-    }
-
     if (this.expiredWorkerPhase === 'waiting') {
       const item = this.cb.getExpiredTruckCallActive()
         ? this.cb.getExpiredTruckManifest()[0]
         : undefined;
-      if (!item) {
+      if (!item || (this.expiredAreaWorker && this.expiredAreaWorker !== 'K5')) {
         worker.status = 'Menunggu tugas';
         worker.aktivitas = this.cb.getExpiredTruckCallActive()
-          ? 'Menunggu barang kedaluwarsa untuk dimuat'
-          : 'Menunggu panggilan truk retur dan pemusnahan';
+          ? 'Menunggu produk retur untuk dimuat'
+          : 'Menunggu panggilan truk retur';
         worker.lokasi = 'Gudang Barang Kedaluwarsa';
-        advanceRigAlongPath(worker.rig, [worker.profile.home], 0, 2.2, dt, this.expiredWorkerWalkPhase);
+        advanceRigAlongPath(worker.rig, [worker.profile.home], 0, 2.2, dt, 0);
         return;
       }
+      this.expiredAreaWorker = 'K5';
       this.expiredWorkerItem = item;
-      worker.rig.carriedTintMat.color.setHex(item.canReturn ? 0x22c55e : 0xef4444);
+      worker.rig.carriedTintMat.color.setHex(0x22c55e);
       this.expiredWorkerPhase = 'to_expired';
       this.setExpiredWorkerPath([
-        new THREE.Vector3(
-          EXPIRED_AREA_PICKUP_POINT.x,
-          EXPIRED_AREA_PICKUP_POINT.y,
-          EXPIRED_AREA_PICKUP_POINT.z
-        ),
+        item.source === 'damaged'
+          ? new THREE.Vector3(
+            DAMAGED_AREA_PICKUP_POINT.x,
+            DAMAGED_AREA_PICKUP_POINT.y,
+            DAMAGED_AREA_PICKUP_POINT.z
+          )
+          : new THREE.Vector3(
+            EXPIRED_AREA_PICKUP_POINT.x,
+            EXPIRED_AREA_PICKUP_POINT.y,
+            EXPIRED_AREA_PICKUP_POINT.z
+          ),
       ]);
     }
 
     if (this.expiredWorkerPhase === 'returning') {
       worker.status = 'Sedang bekerja';
-      worker.aktivitas = 'Kembali ke gudang barang kedaluwarsa';
+      worker.aktivitas = 'Kembali ke area kerja setelah mengantar retur';
       worker.lokasi = 'Akses Servis Kedaluwarsa';
       const returnResult = advanceRigAlongPath(
         worker.rig,
@@ -792,13 +964,16 @@ export class AnimationManager {
       );
       this.expiredWorkerWalkPhase = returnResult.phase;
       this.expiredWorkerWaypointIndex = returnResult.idx;
-      if (returnResult.arrived) this.expiredWorkerPhase = 'waiting';
+      if (returnResult.arrived) {
+        this.expiredWorkerPhase = 'waiting';
+        this.expiredWorkerItem = null;
+        this.expiredAreaWorker = null;
+      }
       return;
     }
 
     const item = this.expiredWorkerItem;
     if (!item) return;
-    const itemAction = item.canReturn ? 'retur' : 'pemusnahan';
     const setStatus = (status: StaffWorkStatus, activity: string, location: string) => {
       worker.status = status;
       worker.aktivitas = activity;
@@ -806,79 +981,64 @@ export class AnimationManager {
     };
 
     if (this.expiredWorkerPhase === 'sorting') {
-      setStatus('Sedang bekerja', `Menyortir ${item.productName} untuk ${itemAction}`, 'Gudang Barang Kedaluwarsa');
+      setStatus(
+        'Sedang bekerja',
+        `Memilih ${item.productName} untuk retur`,
+        item.source === 'damaged' ? 'Area Barang Rusak/Salah Kirim' : 'Gudang Barang Kedaluwarsa'
+      );
       this.expiredWorkerTimer -= dt;
       if (this.expiredWorkerTimer <= 0) {
-        worker.rig.carriedBox.visible = true;
-        this.expiredWorkerPhase = item.canReturn ? 'to_truck' : 'to_container';
-        this.setExpiredWorkerPath(
-          item.canReturn
-            ? this.getExpiredTruckRoute()
-            : [
-                ...this.getStaffExitRoute(),
-                ...EXPIRED_ACCESS_TO_CONTAINER_ROUTE.map(
-                  ({ x, y, z }) => new THREE.Vector3(x, y, z)
-                ),
-              ]
-        );
-      }
-      return;
-    }
-
-    if (this.expiredWorkerPhase === 'damaging') {
-      setStatus('Merusak kemasan', `Merusak kemasan ${item.productName} sebelum dimusnahkan`, 'Kontainer Pemusnahan');
-      worker.rig.leftArm.rotation.x = -1.25 + Math.sin(this.expiredWorkerTimer * 18) * 0.38;
-      worker.rig.rightArm.rotation.x = -1.25 - Math.sin(this.expiredWorkerTimer * 18) * 0.38;
-      this.expiredWorkerTimer -= dt;
-      if (this.expiredWorkerTimer <= 0) {
-        this.destructionPackage.visible = false;
         worker.rig.carriedBox.visible = true;
         this.expiredWorkerPhase = 'to_truck';
-        this.setExpiredWorkerPath(this.getExpiredTruckRouteFromContainer());
+        this.setExpiredWorkerPath(this.getExpiredTruckRoute(worker.profile.home));
       }
       return;
     }
 
     if (this.expiredWorkerPhase === 'loading') {
-      setStatus('Memuat barang', `Memuat ${item.qty} unit ${item.productName} ke truk`, 'Titik Muat Retur & Pemusnahan');
+      setStatus('Memuat barang', `Memuat ${item.qty} unit ${item.productName} ke truk retur`, 'Titik Muat Retur');
       if (this.expiredTruckState !== 'LOADING' || this.expiredTruck.sideDoor.position.y < 3.15) return;
       this.expiredWorkerTimer -= dt;
       worker.rig.leftArm.rotation.x = -0.95;
       worker.rig.rightArm.rotation.x = -0.95;
       if (this.expiredWorkerTimer > 0) return;
 
-      const result = this.cb.commitExpiredTruckLoad(item.productId, item.qty);
+      const result = this.cb.commitExpiredTruckLoad(item.productId, item.qty, item.source);
       if (!result.ok) {
-        this.expiredWorkerError = result.error || `Gagal memuat ${item.productName}.`;
-        this.addCallout(position.clone().add(new THREE.Vector3(0, 2.2, 0)), 'GAGAL MEMUAT', '#dc2626', 3.5);
+        this.addCallout(
+          position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+          result.error || `Gagal memuat ${item.productName}.`,
+          '#dc2626',
+          3.5
+        );
         worker.rig.carriedBox.visible = false;
-        this.expiredWorkerPhase = 'waiting';
-        this.expiredWorkerItem = null;
+        this.expiredWorkerPhase = 'returning';
+        this.setExpiredWorkerPath(this.getStaffReturnRoute(worker.profile.home));
         return;
       }
 
-      if (item.canReturn) this.expiredReturnQty += result.qty;
-      else this.expiredDisposalQty += result.qty;
+      this.expiredReturnQty += result.qty;
       this.syncExpiredTruckCargoVisuals();
       this.addCallout(
         position.clone().add(new THREE.Vector3(0, 2.2, 0)),
-        item.canReturn ? `RETUR ${result.qty} UNIT` : `DIMUSNAHKAN ${result.qty} UNIT`,
-        item.canReturn ? '#16a34a' : '#dc2626',
+        `RETUR ${result.qty} UNIT`,
+        '#16a34a',
         2.6
       );
       worker.rig.carriedBox.visible = false;
-      this.expiredWorkerItem = null;
       this.expiredWorkerPhase = 'returning';
-      this.setExpiredWorkerPath(this.getStaffReturnRoute());
+      this.setExpiredWorkerPath(this.getStaffReturnRoute(worker.profile.home));
       return;
     }
 
     if (this.expiredWorkerPhase === 'to_expired') {
-      setStatus('Sedang bekerja', `Memilah stok kedaluwarsa untuk ${itemAction}`, 'Gudang Barang Kedaluwarsa');
-    } else if (this.expiredWorkerPhase === 'to_container') {
-      setStatus('Membawa barang', `Membawa ${item.productName} ke kontainer pemusnahan`, 'Kontainer Pemusnahan');
+      setStatus(
+        'Sedang bekerja',
+        `Mengambil ${item.productName} yang dapat diretur`,
+        item.source === 'damaged' ? 'Area Barang Rusak/Salah Kirim' : 'Gudang Barang Kedaluwarsa'
+      );
     } else if (this.expiredWorkerPhase === 'to_truck') {
-      setStatus('Membawa barang', `Membawa ${item.productName} ke titik muat`, 'Titik Muat Retur & Pemusnahan');
+      setStatus('Membawa barang', `Membawa ${item.productName} ke truk retur`, 'Titik Muat Retur');
     }
 
     const result = advanceRigAlongPath(
@@ -896,20 +1056,157 @@ export class AnimationManager {
     if (this.expiredWorkerPhase === 'to_expired') {
       this.expiredWorkerPhase = 'sorting';
       this.expiredWorkerTimer = 0.55;
-    } else if (this.expiredWorkerPhase === 'to_container') {
-      worker.rig.carriedBox.visible = false;
-      this.destructionPackage.visible = true;
-      this.expiredWorkerPhase = 'damaging';
-      this.expiredWorkerTimer = 1.25;
     } else if (this.expiredWorkerPhase === 'to_truck') {
       this.expiredWorkerPhase = 'loading';
       this.expiredWorkerTimer = 0.8;
     }
   }
 
-  private getStaffExitRoute(): THREE.Vector3[] {
+  private updateDisposalWorker(dt: number): void {
+    const worker = this.staff.find((staff) => staff.profile.tim === 'PEMBUANGAN');
+    if (!worker) return;
+    const position = worker.rig.group.position;
+
+    if (this.disposalWorkerPhase === 'waiting') {
+      const item = this.cb.getExpiredWasteManifest()[0];
+      if (!item || (this.expiredAreaWorker && this.expiredAreaWorker !== 'K6')) {
+        worker.status = 'Menunggu tugas';
+        worker.aktivitas = this.expiredAreaWorker === 'K5'
+          ? 'Menunggu K5 menyelesaikan pengambilan di area kedaluwarsa'
+          : 'Menunggu produk kedaluwarsa yang tidak dapat diretur';
+        worker.lokasi = 'Gudang Barang Kedaluwarsa';
+        advanceRigAlongPath(worker.rig, [worker.profile.home], 0, 2.2, dt, 0);
+        return;
+      }
+      this.expiredAreaWorker = 'K6';
+      this.disposalWorkerItem = item;
+      worker.rig.carriedTintMat.color.setHex(0xef4444);
+      this.disposalWorkerPhase = 'to_expired';
+      this.setDisposalWorkerPath([
+        new THREE.Vector3(EXPIRED_AREA_PICKUP_POINT.x, EXPIRED_AREA_PICKUP_POINT.y, EXPIRED_AREA_PICKUP_POINT.z),
+      ]);
+    }
+
+    if (this.disposalWorkerPhase === 'returning') {
+      worker.status = 'Sedang bekerja';
+      worker.aktivitas = 'Kembali ke area kerja setelah membuang barang';
+      worker.lokasi = 'Akses Servis Kedaluwarsa';
+      const result = advanceRigAlongPath(
+        worker.rig,
+        this.disposalWorkerWaypoints,
+        this.disposalWorkerWaypointIndex,
+        2.8,
+        dt,
+        this.disposalWorkerWalkPhase
+      );
+      this.disposalWorkerWalkPhase = result.phase;
+      this.disposalWorkerWaypointIndex = result.idx;
+      if (result.arrived) {
+        this.disposalWorkerPhase = 'waiting';
+        this.disposalWorkerItem = null;
+        this.expiredAreaWorker = null;
+      }
+      return;
+    }
+
+    const item = this.disposalWorkerItem;
+    if (!item) return;
+
+    if (this.disposalWorkerPhase === 'sorting') {
+      worker.status = 'Sedang bekerja';
+      worker.aktivitas = `Memilah ${item.productName} untuk dibuang`;
+      worker.lokasi = 'Gudang Barang Kedaluwarsa';
+      this.disposalWorkerTimer -= dt;
+      if (this.disposalWorkerTimer <= 0) {
+        worker.rig.carriedBox.visible = true;
+        this.disposalWorkerPhase = 'to_container';
+        this.setDisposalWorkerPath(this.getDisposalWorkerRoute(worker.profile.home));
+      }
+      return;
+    }
+
+    if (this.disposalWorkerPhase === 'damaging') {
+      worker.status = 'Merusak kemasan';
+      worker.aktivitas = `Merusak kemasan ${item.productName} sebelum dibuang`;
+      worker.lokasi = 'Tempat Sampah';
+      worker.rig.leftArm.rotation.x = -1.25 + Math.sin(this.disposalWorkerTimer * 18) * 0.38;
+      worker.rig.rightArm.rotation.x = -1.25 - Math.sin(this.disposalWorkerTimer * 18) * 0.38;
+      this.disposalWorkerTimer -= dt;
+      if (this.disposalWorkerTimer <= 0) {
+        this.destructionPackage.visible = false;
+        const result = this.cb.commitExpiredWasteDisposal(item.productId, item.qty);
+        if (!result.ok) {
+          this.addCallout(
+            position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+            result.error || `GAGAL MEMBUANG ${item.productName}`,
+            '#dc2626',
+            3.5
+          );
+        } else {
+          this.addCallout(
+            position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+            `DIBUANG ${result.qty} UNIT`,
+            '#b91c1c',
+            2.6
+          );
+        }
+        worker.rig.carriedBox.visible = false;
+        this.disposalWorkerPhase = 'returning';
+        this.setDisposalWorkerPath(this.getDisposalWorkerReturnRoute(worker.profile.home));
+      }
+      return;
+    }
+
+    if (this.disposalWorkerPhase === 'to_expired') {
+      worker.status = 'Sedang bekerja';
+      worker.aktivitas = `Mengambil ${item.productName} yang tidak dapat diretur`;
+      worker.lokasi = 'Gudang Barang Kedaluwarsa';
+    } else if (this.disposalWorkerPhase === 'to_container') {
+      worker.status = 'Membawa barang';
+      worker.aktivitas = `Membawa ${item.productName} ke tempat sampah`;
+      worker.lokasi = 'Tempat Sampah';
+    }
+
+    const result = advanceRigAlongPath(
+      worker.rig,
+      this.disposalWorkerWaypoints,
+      this.disposalWorkerWaypointIndex,
+      2.8,
+      dt,
+      this.disposalWorkerWalkPhase
+    );
+    this.disposalWorkerWalkPhase = result.phase;
+    this.disposalWorkerWaypointIndex = result.idx;
+    if (!result.arrived) return;
+
+    if (this.disposalWorkerPhase === 'to_expired') {
+      this.disposalWorkerPhase = 'sorting';
+      this.disposalWorkerTimer = 0.55;
+    } else if (this.disposalWorkerPhase === 'to_container') {
+      worker.rig.carriedBox.visible = false;
+      this.destructionPackage.visible = true;
+      this.disposalWorkerPhase = 'damaging';
+      this.disposalWorkerTimer = 1.25;
+    }
+  }
+
+  private setDisposalWorkerPath(waypoints: THREE.Vector3[]): void {
+    this.disposalWorkerWaypoints = waypoints;
+    this.disposalWorkerWaypointIndex = 0;
+  }
+
+  private getStaffExitRoute(home: THREE.Vector3): THREE.Vector3[] {
+    if (home.x > EXPIRED_AREA_STAFF_HOME.x + 0.5) {
+      return [
+        home.clone(),
+        new THREE.Vector3(home.x, BUILDING.floorY, -4.3),
+        new THREE.Vector3(EXPIRED_ACCESS_DOOR_APPROACH.x, BUILDING.floorY, -4.3),
+        new THREE.Vector3(EXPIRED_ACCESS_DOOR_APPROACH.x, BUILDING.floorY, EXPIRED_ACCESS_DOOR_APPROACH.z),
+        new THREE.Vector3(EXPIRED_ACCESS_OUTSIDE_DOOR.x, BUILDING.floorY, EXPIRED_ACCESS_OUTSIDE_DOOR.z),
+      ];
+    }
     return [
-      new THREE.Vector3(EXPIRED_AREA_STAFF_HOME.x, EXPIRED_AREA_STAFF_HOME.y, EXPIRED_AREA_STAFF_HOME.z),
+      home.clone(),
       new THREE.Vector3(
         EXPIRED_ACCESS_DOOR_APPROACH.x,
         EXPIRED_ACCESS_DOOR_APPROACH.y,
@@ -919,22 +1216,32 @@ export class AnimationManager {
     ];
   }
 
-  private getExpiredTruckRoute(): THREE.Vector3[] {
+  private getExpiredTruckRoute(home: THREE.Vector3): THREE.Vector3[] {
     return [
-      ...this.getStaffExitRoute(),
+      ...this.getStaffExitRoute(home),
       ...EXPIRED_ACCESS_TO_TRUCK_ROUTE.map(({ x, y, z }) => new THREE.Vector3(x, y, z)),
     ];
   }
 
-  private getExpiredTruckRouteFromContainer(): THREE.Vector3[] {
+  private getDisposalWorkerRoute(home: THREE.Vector3): THREE.Vector3[] {
     return [
-      new THREE.Vector3(-10.0, BUILDING.floorY, DESTRUCTION_CONTAINER_POSITION.z),
-      new THREE.Vector3(EXPIRED_TRUCK_LOADING_POINT.x, BUILDING.floorY, DESTRUCTION_CONTAINER_POSITION.z),
-      new THREE.Vector3(EXPIRED_TRUCK_LOADING_POINT.x, BUILDING.floorY, EXPIRED_TRUCK_LOADING_POINT.z),
+      ...this.getStaffExitRoute(home),
+      ...EXPIRED_ACCESS_TO_CONTAINER_ROUTE.map(({ x, y, z }) => new THREE.Vector3(x, y, z)),
     ];
   }
 
-  private getStaffReturnRoute(): THREE.Vector3[] {
+  private getDisposalWorkerReturnRoute(home: THREE.Vector3): THREE.Vector3[] {
+    return [
+      ...EXPIRED_ACCESS_TO_CONTAINER_ROUTE.slice().reverse().map(({ x, y, z }) => new THREE.Vector3(x, y, z)),
+      new THREE.Vector3(EXPIRED_ACCESS_OUTSIDE_DOOR.x, BUILDING.floorY, EXPIRED_ACCESS_OUTSIDE_DOOR.z),
+      new THREE.Vector3(EXPIRED_ACCESS_DOOR_APPROACH.x, BUILDING.floorY, EXPIRED_ACCESS_DOOR_APPROACH.z),
+      new THREE.Vector3(EXPIRED_ACCESS_DOOR_APPROACH.x, BUILDING.floorY, -4.3),
+      new THREE.Vector3(home.x, BUILDING.floorY, -4.3),
+      home.clone(),
+    ];
+  }
+
+  private getStaffReturnRoute(home: THREE.Vector3): THREE.Vector3[] {
     return [
       new THREE.Vector3(EXPIRED_TRUCK_LOADING_POINT.x, EXPIRED_TRUCK_LOADING_POINT.y, EXPIRED_TRUCK_LOADING_POINT.z),
       new THREE.Vector3(EXPIRED_ACCESS_TO_TRUCK_ROUTE[0].x, BUILDING.floorY, EXPIRED_ACCESS_TO_TRUCK_ROUTE[0].z),
@@ -944,7 +1251,7 @@ export class AnimationManager {
         EXPIRED_ACCESS_DOOR_APPROACH.y,
         EXPIRED_ACCESS_DOOR_APPROACH.z
       ),
-      STAFF_PROFILES[3].home,
+      home.clone(),
     ];
   }
 
@@ -1334,6 +1641,7 @@ export class AnimationManager {
   }
 
   public reset(): void {
+    this.k2ManualMode = false;
     this.restockQueue = [];
     this.qcQueue = [];
     this.callouts = [];
@@ -1349,15 +1657,26 @@ export class AnimationManager {
     this.k1CarriedCrate = null;
     this.k1ActionTimer = 0;
     this.expiredTruckState = 'WAITING';
+    this.expiredTruckDoorClosing = false;
     this.expiredReturnQty = 0;
-    this.expiredDisposalQty = 0;
     this.expiredWorkerPhase = 'waiting';
     this.expiredWorkerTimer = 0;
     this.expiredWorkerItem = null;
     this.expiredWorkerWalkPhase = 0;
     this.expiredWorkerWaypoints = [];
     this.expiredWorkerWaypointIndex = 0;
-    this.expiredWorkerError = null;
+    this.wasteTruckState = 'WAITING';
+    this.wasteTruckLoadTimer = 0;
+    this.wasteTruckLoadCommitted = false;
+    this.wasteTruckDoorClosing = false;
+    this.wasteTruckLoadQty = 0;
+    this.disposalWorkerPhase = 'waiting';
+    this.disposalWorkerTimer = 0;
+    this.disposalWorkerItem = null;
+    this.disposalWorkerWalkPhase = 0;
+    this.disposalWorkerWaypoints = [];
+    this.disposalWorkerWaypointIndex = 0;
+    this.expiredAreaWorker = null;
     this.destructionPackage.visible = false;
 
     this.truck.group.visible = false;
@@ -1383,6 +1702,17 @@ export class AnimationManager {
     this.expiredTruck.sideDoor.visible = true;
     this.syncExpiredTruckCargoVisuals();
 
+    this.wasteTruck.group.visible = false;
+    this.wasteTruck.group.position.set(
+      WASTE_TRUCK_PATH.spawn.x,
+      WASTE_TRUCK_PATH.spawn.y,
+      WASTE_TRUCK_PATH.spawn.z
+    );
+    this.wasteTruck.group.rotation.y = WASTE_TRUCK_DOCK_YAW;
+    this.wasteTruck.sideDoor.position.y = 1.82;
+    this.wasteTruck.sideDoor.visible = true;
+    this.syncWasteTruckCargoVisuals(0);
+
     this.staff.forEach((s, i) => {
       s.task = null;
       s.walkPhase = 0;
@@ -1396,12 +1726,17 @@ export class AnimationManager {
           ? 'Gudang Stok Normal'
           : s.profile.tim === 'RETUR_PEMUSNAHAN'
           ? 'Gudang Barang Kedaluwarsa'
+          : s.profile.tim === 'PEMBUANGAN'
+          ? 'Gudang Barang Kedaluwarsa'
           : 'Koridor Pemeriksaan';
       if (s.profile.tim === 'RETUR_PEMUSNAHAN') {
-        s.aktivitas = 'Menunggu panggilan truk retur dan pemusnahan';
+        s.aktivitas = 'Menunggu panggilan truk retur';
+      } else if (s.profile.tim === 'PEMBUANGAN') {
+        s.aktivitas = 'Menunggu produk kedaluwarsa yang tidak dapat diretur';
       }
       s.idleCooldown = 0.6 + i * 0.7;
       s.rig.group.position.copy(s.profile.home);
+      s.rig.group.visible = true;
       s.rig.group.rotation.set(0, 0, 0);
       s.rig.leftLeg.rotation.x = 0;
       s.rig.rightLeg.rotation.x = 0;

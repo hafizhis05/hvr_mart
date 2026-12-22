@@ -27,7 +27,14 @@ export function drawStockLineChart(canvas: HTMLCanvasElement, history: HistoryPo
 
   let maxVal = 50;
   for (const pt of history) {
-    maxVal = Math.max(maxVal, pt.stokGudang, pt.stokEtalase, pt.stokKedaluwarsa, pt.stokRusak);
+    maxVal = Math.max(
+      maxVal,
+      pt.stokGudang,
+      pt.stokEtalase,
+      pt.stokKedaluwarsa,
+      pt.stokRusak,
+      pt.stokTempatSampah
+    );
   }
   maxVal = Math.ceil(maxVal / 50) * 50;
 
@@ -76,6 +83,7 @@ export function drawStockLineChart(canvas: HTMLCanvasElement, history: HistoryPo
   drawSeries((p) => p.stokEtalase, '#22c55e', 2.4);
   drawSeries((p) => p.stokKedaluwarsa, '#ea580c', 2.0);
   drawSeries((p) => p.stokRusak, '#7c3aed', 2.0);
+  drawSeries((p) => p.stokTempatSampah, '#15803d', 2.0);
 
   ctx.fillStyle = '#64748b';
   ctx.textAlign = 'center';
@@ -99,7 +107,8 @@ export function drawFlowTotalsBarChart(
     kedaluwarsa: number;
     rusak: number;
     retur: number;
-    pemusnahan: number;
+    pembuangan: number;
+    sampahDiangkut: number;
   }
 ): void {
   const setup = setupCanvas(canvas);
@@ -113,7 +122,8 @@ export function drawFlowTotalsBarChart(
     { label: 'Kedaluwarsa', val: totals.kedaluwarsa, color: '#ea580c' },
     { label: 'Rusak/Salah', val: totals.rusak, color: '#7c3aed' },
     { label: 'Retur', val: totals.retur, color: '#0f766e' },
-    { label: 'Pemusnahan', val: totals.pemusnahan, color: '#b91c1c' },
+    { label: 'Ke Sampah', val: totals.pembuangan, color: '#b91c1c' },
+    { label: 'Truk Sampah', val: totals.sampahDiangkut, color: '#15803d' },
   ];
 
   const pad = { top: 22, right: 10, bottom: 26, left: 10 };

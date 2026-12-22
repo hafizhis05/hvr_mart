@@ -267,11 +267,38 @@ export function createExpiredTruckSideTexture(maxAniso: number): THREE.CanvasTex
   ctx.font = '800 25px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('RETUR & PEMUSNAHAN', 342, 82, 330);
+  ctx.fillText('TRUK RETUR', 342, 82, 330);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('BARANG KEDALUWARSA', 256, 215);
+  return texture;
+}
+
+export function createWasteTruckSideTexture(maxAniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#f0fdf4';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillStyle = '#15803d';
+  ctx.fillRect(0, 174, 512, 82);
+  ctx.fillStyle = '#14532d';
+  ctx.fillRect(0, 168, 512, 6);
+
+  const texture = register(c, 1, 1, maxAniso);
+  drawHvrLogo(ctx, texture, 12, 4, 158);
+
+  ctx.fillStyle = '#14532d';
+  ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TRUK SAMPAH', 342, 82, 330);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('PENGANGKUTAN LIMBAH', 256, 215);
   return texture;
 }
 
