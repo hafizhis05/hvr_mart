@@ -9,11 +9,17 @@ import {
   SimulationSnapshot,
   StaffStatusSnapshot,
   StockStatus,
+  ExpiredTruckStatusSnapshot,
   TruckStatusSnapshot,
 } from '../types/inventory';
 import { buildBuildingAndSite, BuildingEnvironment } from '../models/buildingAndSite';
 import { buildAllFixtures, FixtureVisual } from '../models/fixtureModels';
-import { buildCharacterRig, buildDeliveryTruck, CharacterRig } from '../models/actorsAndTruck';
+import {
+  buildCharacterRig,
+  buildDeliveryTruck,
+  buildExpiredDeliveryTruck,
+  CharacterRig,
+} from '../models/actorsAndTruck';
 import { disposeProceduralTextures } from '../models/textures';
 import { CHECKOUT_LAYOUT, ZONE_CENTERS } from '../models/layoutCoords';
 import { FlowArrowSystem } from './flowArrows';
@@ -201,10 +207,15 @@ export class HvrMartScene {
       this.clickables.push(f.hitbox);
     });
 
-    // 7. Build the delivery truck, three stock-flow staff, and the checkout cashier.
+    // 7. Build independent inbound and expired-stock trucks, four stock-flow staff, and cashier.
     const truck = buildDeliveryTruck(maxAniso);
     this.scene.add(truck.group);
     truck.group.traverse((o) => {
+      if (o.userData.selectableId) this.clickables.push(o);
+    });
+    const expiredTruck = buildExpiredDeliveryTruck(maxAniso);
+    this.scene.add(expiredTruck.group);
+    expiredTruck.group.traverse((o) => {
       if (o.userData.selectableId) this.clickables.push(o);
     });
 
@@ -215,6 +226,8 @@ export class HvrMartScene {
       { shirtColor: 0x15803d, vestColor: 0x4ade80, capColor: 0x166534, pantsColor: 0x1f2937 },
       // Karyawan 3: Cek Kedaluwarsa & Barang Rusak (Oranye)
       { shirtColor: 0xc2410c, vestColor: 0xfb923c, capColor: 0x9a3412, pantsColor: 0x1f2937 },
+      // Karyawan 5: Retur & Pemusnahan
+      { shirtColor: 0x9a3412, vestColor: 0xf97316, capColor: 0x7c2d12, pantsColor: 0x1f2937 },
     ];
     const staffRigs = teamConfigs.map((cfg) => {
       const rig = buildCharacterRig({ isStaff: true, ...cfg });
@@ -251,12 +264,23 @@ export class HvrMartScene {
       return rig;
     });
 
-    this.animator = new AnimationManager(truck, this.building.dockShutter, staffRigs, {
+    this.animator = new AnimationManager(
+      truck,
+      expiredTruck,
+      this.building.dockShutter,
+      this.building.destructionPackage,
+      staffRigs,
+      {
       pullNextShipment: () => this.store.shiftNextShipment(),
       getQueuedShipmentCount: () => this.store.getQueuedShipmentCount(),
       onCrateDelivered: (crate) => this.store.commitReceivedCrate(crate),
       onReceivingCratesChange: (count) => this.building.updateReceivingVisuals(count),
-    });
+      getExpiredTruckCallActive: () => this.store.getSnapshot().expiredTruckCallActive,
+      getExpiredTruckManifest: () => this.store.getExpiredTruckManifest(),
+      commitExpiredTruckLoad: (productId, qty) => this.store.commitExpiredTruckLoad(productId, qty),
+      completeExpiredTruckCall: () => this.store.completeExpiredTruckCall(),
+      }
+    );
 
     // 8. Animated 3D Stock & Flow arrows
     this.flowArrows = new FlowArrowSystem();
@@ -416,6 +440,10 @@ export class HvrMartScene {
 
   public getTruckSnapshot(): TruckStatusSnapshot {
     return this.animator.getTruckSnapshot();
+  }
+
+  public getExpiredTruckSnapshot(): ExpiredTruckStatusSnapshot {
+    return this.animator.getExpiredTruckSnapshot();
   }
 
   private computeResponsiveFov(aspect: number): number {

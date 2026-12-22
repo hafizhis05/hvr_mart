@@ -44,6 +44,20 @@ export const DEFAULT_WAREHOUSE_CAPACITY = 2000;
 export const RACK_CAPACITY_STEP = 500;
 export const DEFAULT_EXPIRED_CAPACITY = 400;
 export const DEFAULT_DAMAGED_CAPACITY = 400;
+const TICKS_PER_SIMULATION_DAY = 24;
+
+function currentDateString(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getShelfLifeTicks(expiryDate: string | undefined, simulationStartDate: string, tick: number, fallback: number): number {
+  if (!expiryDate) return Math.max(1, fallback);
+  const start = Date.parse(`${simulationStartDate}T06:00:00Z`);
+  const expires = Date.parse(`${expiryDate}T23:59:59Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(expires)) return Math.max(1, fallback);
+  const remainingTicks = Math.ceil((expires - (start + tick * 60 * 60 * 1000)) / (60 * 60 * 1000));
+  return Math.max(0, remainingTicks);
+}
 
 export function getTimeInfo(tick: number): {
   hari: number;
@@ -68,6 +82,28 @@ function classifyStatus(value: number, safetyThreshold: number): StockStatus {
   return 'NORMAL';
 }
 
+function normalizeProductConfig(cfg: ProductConfig): ProductConfig {
+  const nearExpiryDays = cfg.nearExpiryDays;
+  return {
+    ...cfg,
+    nearExpiryDays: Number.isFinite(nearExpiryDays) && (nearExpiryDays ?? -1) >= 0 ? Math.floor(nearExpiryDays!) : 30,
+    canReturn: cfg.canReturn ?? ['Makanan', 'Minuman'].includes(cfg.kategori),
+  };
+}
+
+export function isBatchExpired(batch: StockBatch): boolean {
+  return batch.ageTicks >= batch.shelfLifeTicks;
+}
+
+export function isBatchNearExpiry(batch: StockBatch, nearExpiryDays: number): boolean {
+  if (isBatchExpired(batch)) return false;
+  return batch.shelfLifeTicks - batch.ageTicks <= Math.max(0, nearExpiryDays) * TICKS_PER_SIMULATION_DAY;
+}
+
+function sortBatchesFEFO(batches: StockBatch[]): void {
+  batches.sort((a, b) => a.shelfLifeTicks - a.ageTicks - (b.shelfLifeTicks - b.ageTicks));
+}
+
 function slugifyId(name: string, existing: Set<string>): string {
   const base = name
     .toLowerCase()
@@ -83,45 +119,61 @@ function slugifyId(name: string, existing: Set<string>): string {
   return id;
 }
 
-function createInitialProductState(cfg: ProductConfig): ProductState {
-  const oldest = Math.floor(cfg.initialEtalase * 0.35);
-  const newer = cfg.initialEtalase - oldest;
+function createInitialProductState(cfg: ProductConfig, simulationStartDate: string): ProductState {
+  const config = normalizeProductConfig(cfg);
+  const shelfLifeTicks = getShelfLifeTicks(config.expiryDate, simulationStartDate, 0, config.shelfLifeTicks);
+  const safeShelfLifeTicks = Math.max(1, shelfLifeTicks);
+  const oldest = Math.floor(config.initialEtalase * 0.35);
+  const newer = config.initialEtalase - oldest;
   const batches: StockBatch[] = [];
   if (oldest > 0) {
     batches.push({
       qty: oldest,
-      ageTicks: Math.floor(cfg.shelfLifeTicks * 0.68),
-      shelfLifeTicks: cfg.shelfLifeTicks,
-      expiryDate: cfg.expiryDate,
+      ageTicks: shelfLifeTicks <= 0 ? safeShelfLifeTicks : Math.floor(shelfLifeTicks * 0.68),
+      shelfLifeTicks: safeShelfLifeTicks,
+      expiryDate: config.expiryDate,
     });
   }
   if (newer > 0) {
     batches.push({
       qty: newer,
-      ageTicks: Math.floor(cfg.shelfLifeTicks * 0.18),
-      shelfLifeTicks: cfg.shelfLifeTicks,
-      expiryDate: cfg.expiryDate,
+      ageTicks: shelfLifeTicks <= 0 ? safeShelfLifeTicks : Math.floor(shelfLifeTicks * 0.18),
+      shelfLifeTicks: safeShelfLifeTicks,
+      expiryDate: config.expiryDate,
     });
   }
 
-  const stokNormal = cfg.initialGudang + cfg.initialEtalase;
+  const warehouseBatches =
+    config.initialGudang > 0
+      ? [{
+          qty: config.initialGudang,
+          ageTicks: shelfLifeTicks <= 0 ? safeShelfLifeTicks : 0,
+          shelfLifeTicks: safeShelfLifeTicks,
+          expiryDate: config.expiryDate,
+        }]
+      : [];
+  const stokNormal = config.initialGudang + config.initialEtalase;
   return {
-    config: { ...cfg },
-    stokGudang: cfg.initialGudang,
-    stokEtalase: cfg.initialEtalase,
+    config,
+    stokGudang: config.initialGudang,
+    stokEtalase: config.initialEtalase,
     stokKedaluwarsa: 0,
+    stokAntreanKedaluwarsa: 0,
     stokRusak: 0,
     stokNormal,
     stokFisik: stokNormal,
     totalMasukLayak: stokNormal,
     totalMasukRusak: 0,
     totalMasuk: stokNormal,
-    totalRestock: cfg.initialEtalase,
+    totalRestock: config.initialEtalase,
     totalKeluar: 0,
     totalKedaluwarsa: 0,
     totalRusak: 0,
-    statusEtalase: classifyStatus(cfg.initialEtalase, cfg.safetyStockEtalase),
-    statusGudang: classifyStatus(cfg.initialGudang, cfg.ropGudang),
+    totalRetur: 0,
+    totalPemusnahan: 0,
+    statusEtalase: classifyStatus(config.initialEtalase, config.safetyStockEtalase),
+    statusGudang: classifyStatus(config.initialGudang, config.ropGudang),
+    warehouseBatches,
     batches,
     lastRestockSuccessTick: -10,
     lastOutOfStockTick: -10,
@@ -130,34 +182,130 @@ function createInitialProductState(cfg: ProductConfig): ProductState {
   };
 }
 
-function consumeBatchesFEFO(state: ProductState, qty: number): number {
-  let remaining = Math.min(Math.max(0, Math.floor(qty)), state.stokEtalase);
-  let consumed = 0;
-  state.batches.sort((a, b) => b.ageTicks / b.shelfLifeTicks - a.ageTicks / a.shelfLifeTicks);
-  for (let i = 0; i < state.batches.length && remaining > 0; ) {
-    const b = state.batches[i];
-    if (b.qty <= remaining) {
-      consumed += b.qty;
-      remaining -= b.qty;
-      state.batches.splice(i, 1);
-    } else {
-      b.qty -= remaining;
-      consumed += remaining;
-      remaining = 0;
-      i++;
+function consumeBatchesFEFO(batches: StockBatch[], qty: number): StockBatch[] {
+  let remaining = Math.max(0, Math.floor(qty));
+  const consumed: StockBatch[] = [];
+  sortBatchesFEFO(batches);
+  for (let i = 0; i < batches.length && remaining > 0; ) {
+    const batch = batches[i];
+    if (isBatchExpired(batch)) {
+      i += 1;
+      continue;
     }
+    const amount = Math.min(batch.qty, remaining);
+    consumed.push({ ...batch, qty: amount });
+    batch.qty -= amount;
+    remaining -= amount;
+    if (batch.qty <= 0) batches.splice(i, 1);
+    else i += 1;
   }
   return consumed;
 }
 
-function addFreshBatch(state: ProductState, qty: number, expiryDate?: string): void {
+function removeExpiredBatches(batches: StockBatch[]): StockBatch[] {
+  const expired: StockBatch[] = [];
+  for (let i = batches.length - 1; i >= 0; i -= 1) {
+    if (isBatchExpired(batches[i])) expired.push(...batches.splice(i, 1));
+  }
+  return expired;
+}
+
+function addBatches(target: StockBatch[], batches: StockBatch[]): void {
+  target.push(...batches.map((batch) => ({ ...batch })));
+}
+
+function addFreshBatch(
+  state: ProductState,
+  qty: number,
+  expiryDate?: string,
+  target: 'warehouse' | 'shelf' = 'shelf',
+  simulationStartDate = currentDateString(),
+  tick = 0
+): void {
   if (qty <= 0) return;
-  state.batches.push({
+  const shelfLifeTicks = getShelfLifeTicks(
+    expiryDate ?? state.config.expiryDate,
+    simulationStartDate,
+    tick,
+    state.config.shelfLifeTicks
+  );
+  const batch = {
     qty,
-    ageTicks: 0,
-    shelfLifeTicks: state.config.shelfLifeTicks,
+    ageTicks: shelfLifeTicks <= 0 ? 1 : 0,
+    shelfLifeTicks: Math.max(1, shelfLifeTicks),
     expiryDate: expiryDate ?? state.config.expiryDate,
-  });
+  };
+  (target === 'warehouse' ? state.warehouseBatches : state.batches).push(batch);
+}
+
+function addExpiredStock(
+  products: Record<ProductId, ProductState>,
+  productId: ProductId,
+  qty: number,
+  capacity: number
+): number {
+  if (qty <= 0) return 0;
+  const p = products[productId];
+  if (!p) return 0;
+  const used = Object.values(products).reduce((total, product) => total + product.stokKedaluwarsa, 0);
+  const areaQty = Math.min(qty, Math.max(0, capacity - used));
+  p.stokKedaluwarsa += areaQty;
+  p.stokAntreanKedaluwarsa += qty - areaQty;
+  return areaQty;
+}
+
+function reconcileBatchQty(
+  batches: StockBatch[],
+  expectedQty: number,
+  fallbackLife: number,
+  expiryDate?: string
+): StockBatch[] {
+  const normalized = batches
+    .filter((batch) => Number.isFinite(batch.qty) && batch.qty > 0)
+    .map((batch) => ({
+      ...batch,
+      qty: Math.floor(batch.qty),
+      ageTicks: Math.max(0, Number(batch.ageTicks) || 0),
+      shelfLifeTicks: Math.max(1, Number(batch.shelfLifeTicks) || fallbackLife),
+    }));
+  const total = normalized.reduce((sum, batch) => sum + batch.qty, 0);
+  if (total < expectedQty) {
+    normalized.push({
+      qty: expectedQty - total,
+      ageTicks: 0,
+      shelfLifeTicks: fallbackLife,
+      expiryDate,
+    });
+  } else if (total > expectedQty) {
+    let excess = total - expectedQty;
+    normalized.sort((a, b) => b.shelfLifeTicks - b.ageTicks - (a.shelfLifeTicks - a.ageTicks));
+    while (excess > 0 && normalized.length > 0) {
+      const batch = normalized[0];
+      const amount = Math.min(batch.qty, excess);
+      batch.qty -= amount;
+      excess -= amount;
+      if (batch.qty === 0) normalized.shift();
+    }
+  }
+  return normalized;
+}
+
+export function getUnexpiredBatchQty(batches: StockBatch[]): number {
+  return batches.reduce((total, batch) => total + (isBatchExpired(batch) ? 0 : batch.qty), 0);
+}
+
+function moveExpiredBatchesToQuarantine(
+  p: ProductState,
+  batches: StockBatch[],
+  products: Record<ProductId, ProductState>,
+  capacity: number
+): number {
+  const expired = removeExpiredBatches(batches);
+  const qty = expired.reduce((total, batch) => total + batch.qty, 0);
+  if (qty <= 0) return 0;
+  const areaQty = addExpiredStock(products, p.config.id, qty, capacity);
+  p.totalKedaluwarsa += qty;
+  return areaQty;
 }
 
 function recalcProduct(p: ProductState): void {
@@ -166,7 +314,8 @@ function recalcProduct(p: ProductState): void {
   p.stokKedaluwarsa = Math.max(0, Math.round(p.stokKedaluwarsa));
   p.stokRusak = Math.max(0, Math.round(p.stokRusak));
   p.stokNormal = p.stokGudang + p.stokEtalase;
-  p.stokFisik = p.stokNormal + p.stokKedaluwarsa + p.stokRusak;
+  p.stokAntreanKedaluwarsa = Math.max(0, Math.round(p.stokAntreanKedaluwarsa));
+  p.stokFisik = p.stokNormal + p.stokKedaluwarsa + p.stokAntreanKedaluwarsa + p.stokRusak;
   p.statusEtalase = classifyStatus(p.stokEtalase, p.config.safetyStockEtalase);
   p.statusGudang = classifyStatus(p.stokGudang, p.config.ropGudang);
 }
@@ -177,6 +326,7 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     stokGudang: 0,
     stokEtalase: 0,
     stokKedaluwarsa: 0,
+    stokAntreanKedaluwarsa: 0,
     stokRusak: 0,
     stokNormal: 0,
     stokFisik: 0,
@@ -187,6 +337,8 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     totalKeluar: 0,
     totalKedaluwarsa: 0,
     totalRusak: 0,
+    totalRetur: 0,
+    totalPemusnahan: 0,
     produkMenipis: 0,
     produkHabis: 0,
   };
@@ -196,6 +348,7 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     agg.stokGudang += p.stokGudang;
     agg.stokEtalase += p.stokEtalase;
     agg.stokKedaluwarsa += p.stokKedaluwarsa;
+    agg.stokAntreanKedaluwarsa += p.stokAntreanKedaluwarsa;
     agg.stokRusak += p.stokRusak;
     agg.stokNormal += p.stokNormal;
     agg.stokFisik += p.stokFisik;
@@ -206,6 +359,8 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
     agg.totalKeluar += p.totalKeluar;
     agg.totalKedaluwarsa += p.totalKedaluwarsa;
     agg.totalRusak += p.totalRusak;
+    agg.totalRetur += p.totalRetur;
+    agg.totalPemusnahan += p.totalPemusnahan;
     if (p.statusEtalase === 'HABIS') agg.produkHabis += 1;
     else if (p.statusEtalase === 'MENIPIS') agg.produkMenipis += 1;
   }
@@ -215,6 +370,7 @@ function computeAggregate(ids: ProductId[], products: Record<ProductId, ProductS
 export interface PersistedEngineState {
   version: number;
   tick: number;
+  simulationStartDate: string;
   seq: number;
   productIds: ProductId[];
   categories: string[];
@@ -231,6 +387,7 @@ export interface PersistedEngineState {
   shortageAlerts: ShortageAlert[];
   autoDeliveryCursor: number;
   lastAutoProductId: ProductId | null;
+  expiredTruckCallActive: boolean;
 }
 
 export interface TickResult {
@@ -269,6 +426,7 @@ export interface AddProductResult {
 
 export class SystemDynamicsEngine {
   public tick = 0;
+  public simulationStartDate = currentDateString();
   public productIds: ProductId[] = [];
   public categories: string[] = [];
   public products: Record<ProductId, ProductState> = {};
@@ -281,6 +439,7 @@ export class SystemDynamicsEngine {
   public warehouseMaxCapacity = DEFAULT_WAREHOUSE_CAPACITY;
   public extraRacks = 0;
   public expiredCapacity = DEFAULT_EXPIRED_CAPACITY;
+  public expiredTruckCallActive = false;
   public damagedCapacity = DEFAULT_DAMAGED_CAPACITY;
   public shortageAlerts = new Map<ProductId, ShortageAlert>();
   public alertMessage: string | null = null;
@@ -301,6 +460,7 @@ export class SystemDynamicsEngine {
 
   public reset(): void {
     this.tick = 0;
+    this.simulationStartDate = currentDateString();
     this.seq = 1;
     this.seed = 20250601;
     this.alertMessage = null;
@@ -313,6 +473,7 @@ export class SystemDynamicsEngine {
     this.warehouseMaxCapacity = DEFAULT_WAREHOUSE_CAPACITY;
     this.extraRacks = 0;
     this.expiredCapacity = DEFAULT_EXPIRED_CAPACITY;
+    this.expiredTruckCallActive = false;
     this.damagedCapacity = DEFAULT_DAMAGED_CAPACITY;
     this.autoDeliveryCursor = 0;
     this.lastAutoProductId = null;
@@ -322,7 +483,7 @@ export class SystemDynamicsEngine {
     this.products = {};
     for (const cfg of DEFAULT_PRODUCTS) {
       this.productIds.push(cfg.id);
-      this.products[cfg.id] = createInitialProductState(cfg);
+      this.products[cfg.id] = createInitialProductState(cfg, this.simulationStartDate);
     }
 
     const agg = computeAggregate(this.productIds, this.products);
@@ -335,6 +496,7 @@ export class SystemDynamicsEngine {
         stokEtalase: agg.stokEtalase,
         stokNormal: agg.stokNormal,
         stokKedaluwarsa: 0,
+        stokAntreanKedaluwarsa: 0,
         stokRusak: 0,
         stokFisik: agg.stokFisik,
         barangMasukTick: 0,
@@ -357,7 +519,7 @@ export class SystemDynamicsEngine {
         waktuSimulasi: t.label,
         type: 'SISTEM',
         qty: agg.stokFisik,
-        pesan: `Simulasi HVR Mart dimulai (${this.productIds.length} jenis produk, kapasitas gudang ${this.warehouseMaxCapacity} unit, 3 karyawan aktif). Pencatatan barang keluar dilakukan manual lewat menu Kasir.`,
+        pesan: `Simulasi HVR Mart dimulai (${this.productIds.length} jenis produk, kapasitas gudang ${this.warehouseMaxCapacity} unit, 4 karyawan operasional dan 1 kasir aktif). Pencatatan barang keluar dilakukan manual lewat menu Kasir.`,
       },
     ];
   }
@@ -380,6 +542,8 @@ export class SystemDynamicsEngine {
       full: usedUnits >= this.warehouseMaxCapacity,
       expiredCapacity: this.expiredCapacity,
       expiredUsed: agg.stokKedaluwarsa,
+      expiredQueued: agg.stokAntreanKedaluwarsa,
+      expiredTruckCallActive: this.expiredTruckCallActive,
       damagedCapacity: this.damagedCapacity,
       damagedUsed: agg.stokRusak,
     };
@@ -426,6 +590,14 @@ export class SystemDynamicsEngine {
   public addProduct(input: NewProductInput): AddProductResult {
     const nama = input.nama.trim();
     if (!nama) return { ok: false, error: 'Nama produk wajib diisi.' };
+    if (input.shelfLifeDays !== undefined &&
+      (!Number.isSafeInteger(input.shelfLifeDays) || input.shelfLifeDays < 1 || input.shelfLifeDays > 3650)) {
+      return { ok: false, error: 'Masa simpan harus antara 1 dan 3650 hari.' };
+    }
+    if (input.nearExpiryDays !== undefined &&
+      (!Number.isSafeInteger(input.nearExpiryDays) || input.nearExpiryDays < 0 || input.nearExpiryDays > 3650)) {
+      return { ok: false, error: 'Batas hampir kedaluwarsa harus antara 0 dan 3650 hari.' };
+    }
     if (this.productIds.some((id) => this.products[id].config.nama.toLowerCase() === nama.toLowerCase())) {
       return { ok: false, error: `Produk "${nama}" sudah terdaftar di katalog.` };
     }
@@ -465,7 +637,9 @@ export class SystemDynamicsEngine {
       safetyStockEtalase: stokMin,
       ropGudang: Math.max(5, Math.ceil(stokMin * 1.2)),
       reorderQty: Math.max(12, Math.ceil(kapasitas * 0.25)),
-      shelfLifeTicks: input.expiryDate ? 24 : 50,
+      shelfLifeTicks: Math.max(1, Math.floor(input.shelfLifeDays ?? 365)) * 24,
+      nearExpiryDays: Math.max(0, Math.floor(input.nearExpiryDays ?? 30)),
+      canReturn: input.canReturn ?? ['Makanan', 'Minuman'].includes(kategori),
       expiryDate: input.expiryDate || undefined,
       damageRate: 0.06,
       wrongDeliveryRate: 0.06,
@@ -473,12 +647,15 @@ export class SystemDynamicsEngine {
       isCustom: true,
     };
 
-    const st = createInitialProductState(cfg);
+    const st = createInitialProductState(cfg, this.simulationStartDate);
     // Keep initial etalase 0, initial stock placed in warehouse
     st.stokGudang = stokAwal;
     st.stokEtalase = 0;
     st.totalRestock = 0;
     st.batches = [];
+    st.warehouseBatches = stokAwal > 0
+      ? [{ qty: stokAwal, ageTicks: 0, shelfLifeTicks: cfg.shelfLifeTicks, expiryDate: cfg.expiryDate }]
+      : [];
     recalcProduct(st);
 
     this.productIds.push(id);
@@ -493,6 +670,78 @@ export class SystemDynamicsEngine {
       `Produk baru "${nama}" (${kategori}) ditambahkan ke katalog dengan stok awal gudang ${stokAwal} ${satuan}.`
     );
     return { ok: true, product: st };
+  }
+
+  public updateProductConfig(
+    productId: ProductId,
+    config: { canReturn?: boolean; nearExpiryDays?: number }
+  ): { ok: boolean; error?: string } {
+    const product = this.products[productId];
+    if (!product) return { ok: false, error: 'Produk tidak ditemukan.' };
+    if (config.nearExpiryDays !== undefined &&
+      (!Number.isSafeInteger(config.nearExpiryDays) || config.nearExpiryDays < 0 || config.nearExpiryDays > 3650)) {
+      return { ok: false, error: 'Batas hampir kedaluwarsa harus antara 0 dan 3650 hari.' };
+    }
+    if (config.canReturn !== undefined) product.config.canReturn = config.canReturn;
+    if (config.nearExpiryDays !== undefined) product.config.nearExpiryDays = config.nearExpiryDays;
+    this.addLog('SISTEM', productId, config.nearExpiryDays ?? 0, `Aturan expired ${product.config.nama} diperbarui.`);
+    return { ok: true };
+  }
+
+  public completeExpiredTruckCall(): void {
+    this.expiredTruckCallActive = false;
+    this.updateExpiredTruckCall();
+  }
+
+  public commitExpiredTruckLoad(productId: ProductId, requestedQty: number): InventoryActionResult {
+    const events: SimulationEvent[] = [];
+    const product = this.products[productId];
+    if (!product) return { ok: false, error: 'Produk tidak ditemukan.', qty: 0, events };
+    if (!this.expiredTruckCallActive) {
+      return { ok: false, error: 'Belum ada panggilan truk retur/pemusnahan yang aktif.', qty: 0, events };
+    }
+    if (!Number.isSafeInteger(requestedQty) || requestedQty <= 0 || requestedQty > product.stokKedaluwarsa) {
+      return { ok: false, error: 'Jumlah muatan melebihi stok expired yang tersedia di area.', qty: 0, events };
+    }
+    product.stokKedaluwarsa -= requestedQty;
+    const canReturn = product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori);
+    const actionType: FlowEventType = canReturn ? 'RETUR_KE_SUPPLIER' : 'PEMUSNAHAN';
+    const actionLabel = canReturn ? 'Retur ke Supplier' : 'Pemusnahan';
+    const actionColor = canReturn ? '#0f766e' : '#b91c1c';
+    if (canReturn) product.totalRetur += requestedQty;
+    else product.totalPemusnahan += requestedQty;
+    recalcProduct(product);
+    this.promoteExpiredQueue();
+    this.addLog(
+      actionType,
+      productId,
+      requestedQty,
+      `${requestedQty} unit ${product.config.nama} selesai dimuat untuk ${actionLabel.toLowerCase()}.`
+    );
+    this.emit(events, actionType, productId, requestedQty, actionLabel, actionColor);
+    return { ok: true, qty: requestedQty, events };
+  }
+
+  private updateExpiredTruckCall(): void {
+    if (!this.expiredTruckCallActive && computeAggregate(this.productIds, this.products).stokKedaluwarsa >= 320) {
+      this.expiredTruckCallActive = true;
+      this.addLog('SISTEM', undefined, computeAggregate(this.productIds, this.products).stokKedaluwarsa,
+        'Truk Retur & Pemusnahan dipanggil otomatis: area kedaluwarsa mencapai 80% kapasitas.');
+    }
+  }
+
+  private promoteExpiredQueue(): void {
+    let room = Math.max(0, this.expiredCapacity - computeAggregate(this.productIds, this.products).stokKedaluwarsa);
+    for (const id of this.productIds) {
+      if (room <= 0) break;
+      const product = this.products[id];
+      const moved = Math.min(room, product.stokAntreanKedaluwarsa);
+      product.stokAntreanKedaluwarsa -= moved;
+      product.stokKedaluwarsa += moved;
+      room -= moved;
+      recalcProduct(product);
+    }
+    this.updateExpiredTruckCall();
   }
 
   private addLog(
@@ -577,6 +826,7 @@ export class SystemDynamicsEngine {
     last.stokEtalase = agg.stokEtalase;
     last.stokNormal = agg.stokNormal;
     last.stokKedaluwarsa = agg.stokKedaluwarsa;
+    last.stokAntreanKedaluwarsa = agg.stokAntreanKedaluwarsa;
     last.stokRusak = agg.stokRusak;
     last.stokFisik = agg.stokFisik;
     last.totalMasukLayak = agg.totalMasukLayak;
@@ -766,6 +1016,7 @@ export class SystemDynamicsEngine {
     if (goodQty > 0) {
       // Allow slight override only if user explicitly confirmed; otherwise record up to remaining room
       p.stokGudang += goodQty;
+      addFreshBatch(p, goodQty, crate.expiryDate, 'warehouse', this.simulationStartDate, this.tick);
       p.totalMasukLayak += goodQty;
       p.totalMasuk += goodQty;
       if (crate.expiryDate) {
@@ -874,10 +1125,11 @@ export class SystemDynamicsEngine {
     }
 
     const room = Math.max(0, p.config.maxEtalase - p.stokEtalase);
-    if (requestedQty > p.stokGudang) {
+    const available = getUnexpiredBatchQty(p.warehouseBatches);
+    if (requestedQty > available) {
       return {
         ok: false,
-        error: `Stok gudang ${p.config.nama} tidak cukup. Tersedia ${p.stokGudang} ${p.config.satuan}, diminta ${requestedQty}.`,
+        error: `Stok layak gudang ${p.config.nama} tidak cukup. Tersedia ${available} ${p.config.satuan}, diminta ${requestedQty}.`,
         qty: 0,
         events,
       };
@@ -892,11 +1144,12 @@ export class SystemDynamicsEngine {
     }
 
     const qty = requestedQty;
+    const movedBatches = consumeBatchesFEFO(p.warehouseBatches, qty);
+    addBatches(p.batches, movedBatches);
     p.stokGudang -= qty;
     p.stokEtalase += qty;
     p.totalRestock += qty;
     p.lastRestockSuccessTick = this.tick;
-    addFreshBatch(p, qty, p.config.expiryDate);
     recalcProduct(p);
     this.recordManualFlowToLatestHistory('restockTick', qty);
 
@@ -933,10 +1186,11 @@ export class SystemDynamicsEngine {
       return { ok: false, error: 'Jumlah barang keluar harus berupa bilangan bulat lebih dari 0.', events };
     }
 
-    if (amount > p.stokEtalase) {
+    const sellableQty = getUnexpiredBatchQty(p.batches);
+    if (amount > sellableQty) {
       return {
         ok: false,
-        error: `Stok etalase ${p.config.nama} tidak mencukupi! Tersedia: ${p.stokEtalase} ${p.config.satuan}, diminta: ${amount} ${p.config.satuan}. Pencatatan ditolak.`,
+        error: `Stok layak etalase ${p.config.nama} tidak mencukupi! Tersedia: ${sellableQty} ${p.config.satuan}, diminta: ${amount} ${p.config.satuan}. Barang kedaluwarsa tidak dapat dijual.`,
         events,
       };
     }
@@ -947,7 +1201,7 @@ export class SystemDynamicsEngine {
     }
 
     const before = p.stokEtalase;
-    consumeBatchesFEFO(p, amount);
+    consumeBatchesFEFO(p.batches, amount);
     p.stokEtalase -= amount;
     p.totalKeluar += amount;
     recalcProduct(p);
@@ -1024,31 +1278,27 @@ export class SystemDynamicsEngine {
         events,
       };
     }
-    if (this.getCapacityInfo().expiredUsed + requestedQty > this.expiredCapacity) {
-      return { ok: false, error: 'Kapasitas area barang kedaluwarsa tidak cukup.', qty: 0, events };
+    const sourceBatches = sourceLocation === 'gudang' ? p.warehouseBatches : p.batches;
+    if (getUnexpiredBatchQty(sourceBatches) < requestedQty) {
+      return { ok: false, error: 'Data batch stok tidak konsisten atau barang sudah kedaluwarsa.', qty: 0, events };
     }
-    if (sourceLocation === 'etalase') {
-      const batchQty = p.batches.reduce((total, batch) => total + batch.qty, 0);
-      if (batchQty < requestedQty) {
-        return { ok: false, error: 'Data batch etalase tidak konsisten dengan stok produk.', qty: 0, events };
-      }
-      consumeBatchesFEFO(p, requestedQty);
-    }
+    consumeBatchesFEFO(sourceBatches, requestedQty);
 
     const qty = requestedQty;
     if (sourceLocation === 'gudang') p.stokGudang -= qty;
     else p.stokEtalase -= qty;
-    p.stokKedaluwarsa += qty;
+    const areaQty = addExpiredStock(this.products, productId, qty, this.expiredCapacity);
     p.totalKedaluwarsa += qty;
     p.lastExpiredTick = this.tick;
     recalcProduct(p);
+    this.updateExpiredTruckCall();
     this.recordManualFlowToLatestHistory('kedaluwarsaTick', qty);
     this.emit(events, 'KEDALUWARSA', productId, qty, `Expired ${p.config.nama}`, '#ea580c', sourceLocation);
     this.addLog(
       'KEDALUWARSA',
       productId,
       qty,
-      `[${source}] Karyawan 3 memisahkan ${qty} ${p.config.satuan} ${p.config.nama} kedaluwarsa dari ${sourceLocation === 'gudang' ? 'Gudang Stok Normal' : 'Etalase'} ke Gudang Barang Kedaluwarsa.`
+      `[${source}] Karyawan 3 memisahkan ${qty} ${p.config.satuan} ${p.config.nama} kedaluwarsa dari ${sourceLocation === 'gudang' ? 'Gudang Stok Normal' : 'Etalase'}; ${areaQty} unit masuk area dan ${qty - areaQty} unit masuk antrean.`
     );
 
     if (sourceLocation === 'etalase' && p.stokEtalase === 0) {
@@ -1086,13 +1336,11 @@ export class SystemDynamicsEngine {
     if (this.getCapacityInfo().damagedUsed + requestedQty > this.damagedCapacity) {
       return { ok: false, error: 'Kapasitas area barang rusak tidak cukup.', qty: 0, events };
     }
-    if (sourceLocation === 'etalase') {
-      const batchQty = p.batches.reduce((total, batch) => total + batch.qty, 0);
-      if (batchQty < requestedQty) {
-        return { ok: false, error: 'Data batch etalase tidak konsisten dengan stok produk.', qty: 0, events };
-      }
-      consumeBatchesFEFO(p, requestedQty);
+    const sourceBatches = sourceLocation === 'gudang' ? p.warehouseBatches : p.batches;
+    if (getUnexpiredBatchQty(sourceBatches) < requestedQty) {
+      return { ok: false, error: 'Data batch stok tidak konsisten atau barang sudah kedaluwarsa.', qty: 0, events };
     }
+    consumeBatchesFEFO(sourceBatches, requestedQty);
 
     const qty = requestedQty;
     if (sourceLocation === 'gudang') p.stokGudang -= qty;
@@ -1139,6 +1387,7 @@ export class SystemDynamicsEngine {
     let restockTick = 0;
     let kedaluwarsaTick = 0;
     let rusakTick = 0;
+    this.promoteExpiredQueue();
 
     // Schedule at most 1 automatic shipment per tick, rotating cleanly without repeating!
     if (this.params.autoDelivery && this.pendingShipments.length < 2 && this.productIds.length > 0) {
@@ -1165,28 +1414,45 @@ export class SystemDynamicsEngine {
     for (const id of this.productIds) {
       const p = this.products[id];
       const cfg = p.config;
-      const prevGudang = p.stokGudang;
       const prevEtalase = p.stokEtalase;
-      const prevExp = p.stokKedaluwarsa;
-      const prevDmg = p.stokRusak;
-
-      // 1. FEFO aging (slow, realistic rate so stock doesn't drain constantly)
       const ageStep = Math.max(0.25, 0.75 * this.params.expiryMultiplier);
-      let expiredCandidates = 0;
-      for (const b of p.batches) {
-        b.ageTicks += ageStep;
-        if (b.ageTicks >= b.shelfLifeTicks) {
-          expiredCandidates += Math.min(b.qty, 1);
-        }
-      }
-      // Cap per-tick expiry to 1 unit per product for clean readability
-      expiredCandidates = Math.min(expiredCandidates, 1);
+      for (const batch of [...p.warehouseBatches, ...p.batches]) batch.ageTicks += ageStep;
 
-      // 2. Auto restock (Karyawan 2: Gudang Normal -> Etalase Normal)
+      const expiredWarehouseQty = p.warehouseBatches
+        .filter(isBatchExpired)
+        .reduce((total, batch) => total + batch.qty, 0);
+      const expiredShelfQty = p.batches
+        .filter(isBatchExpired)
+        .reduce((total, batch) => total + batch.qty, 0);
+      if (expiredWarehouseQty > 0) {
+        moveExpiredBatchesToQuarantine(p, p.warehouseBatches, this.products, this.expiredCapacity);
+        p.stokGudang -= expiredWarehouseQty;
+      }
+      if (expiredShelfQty > 0) {
+        moveExpiredBatchesToQuarantine(p, p.batches, this.products, this.expiredCapacity);
+        p.stokEtalase -= expiredShelfQty;
+      }
+      const barangKedaluwarsa = expiredWarehouseQty + expiredShelfQty;
+      if (barangKedaluwarsa > 0) {
+        p.lastExpiredTick = this.tick;
+        kedaluwarsaTick += barangKedaluwarsa;
+        this.emit(events, 'KEDALUWARSA', id, barangKedaluwarsa, `Expired ${cfg.nama}`, '#ea580c');
+        newLogs.push(
+          this.addLog(
+            'KEDALUWARSA',
+            id,
+            barangKedaluwarsa,
+            `Karyawan 3 memisahkan ${barangKedaluwarsa} ${cfg.satuan} ${cfg.nama} dari stok normal; kelebihan kapasitas tetap tercatat dalam antrean expired.`
+          )
+        );
+      }
+
+      // 1. FEFO restock: move the earliest-expiring unexpired batches first.
       let restock = 0;
-      if (this.params.autoRestock && (prevEtalase <= cfg.safetyStockEtalase || prevEtalase === 0)) {
-        const need = Math.max(0, cfg.maxEtalase - prevEtalase);
-        if (prevGudang <= 0) {
+      if (this.params.autoRestock && (p.stokEtalase <= cfg.safetyStockEtalase || p.stokEtalase === 0)) {
+        const need = Math.max(0, cfg.maxEtalase - p.stokEtalase);
+        const available = getUnexpiredBatchQty(p.warehouseBatches);
+        if (available <= 0) {
           const isNew = this.setShortageAlert(id, need, 0);
           if (isNew) {
             const msg = this.shortageAlerts.get(id)!.message;
@@ -1194,11 +1460,11 @@ export class SystemDynamicsEngine {
             newLogs.push(this.addLog('STOK_GUDANG_KURANG', id, need, msg));
           }
         } else {
-          restock = Math.min(need, prevGudang);
-          if (prevGudang >= need) {
+          restock = Math.min(need, available, p.stokGudang);
+          if (available >= need) {
             this.clearShortageAlert(id);
           } else {
-            const isNew = this.setShortageAlert(id, need, prevGudang);
+            const isNew = this.setShortageAlert(id, need, available);
             if (isNew) {
               newLogs.push(this.addLog('STOK_GUDANG_KURANG', id, need, this.shortageAlerts.get(id)!.message));
             }
@@ -1206,32 +1472,23 @@ export class SystemDynamicsEngine {
         }
       }
 
-      const poolEtalase = prevEtalase + restock;
-
-      // 3. Expiry & Damage bounded by poolEtalase (zero negative stock, NO automatic sales/outbound!)
-      const barangKedaluwarsa = Math.min(expiredCandidates, poolEtalase);
-      const afterExpiry = poolEtalase - barangKedaluwarsa;
-      const dmgRoll =
-        this.rand() < Math.min(0.25, cfg.damageRate * 0.25 * this.params.damageMultiplier) ? 1 : 0;
-      const barangRusakEtalase = Math.min(dmgRoll, afterExpiry);
-
-      if (restock > 0) addFreshBatch(p, restock, cfg.expiryDate);
-      if (barangKedaluwarsa > 0) consumeBatchesFEFO(p, barangKedaluwarsa);
-      if (barangRusakEtalase > 0) consumeBatchesFEFO(p, barangRusakEtalase);
-
-      p.stokGudang = prevGudang - restock;
-      p.stokEtalase = prevEtalase + restock - barangKedaluwarsa - barangRusakEtalase;
-      p.stokKedaluwarsa = prevExp + barangKedaluwarsa;
-      p.stokRusak = prevDmg + barangRusakEtalase;
-
+      const movedBatches = consumeBatchesFEFO(p.warehouseBatches, restock);
+      addBatches(p.batches, movedBatches);
+      p.stokGudang -= restock;
+      p.stokEtalase += restock;
       p.totalRestock += restock;
-      p.totalKedaluwarsa += barangKedaluwarsa;
+      const dmgRoll = this.rand() < Math.min(0.25, cfg.damageRate * 0.25 * this.params.damageMultiplier) ? 1 : 0;
+      const barangRusakEtalase = Math.min(dmgRoll, getUnexpiredBatchQty(p.batches));
+      if (barangRusakEtalase > 0) {
+        consumeBatchesFEFO(p.batches, barangRusakEtalase);
+        p.stokEtalase -= barangRusakEtalase;
+        p.stokRusak += barangRusakEtalase;
+      }
       p.totalRusak += barangRusakEtalase;
 
       recalcProduct(p);
 
       restockTick += restock;
-      kedaluwarsaTick += barangKedaluwarsa;
       rusakTick += barangRusakEtalase;
 
       if (restock > 0) {
@@ -1243,19 +1500,6 @@ export class SystemDynamicsEngine {
             id,
             restock,
             `Karyawan 2 merestock ${restock} ${cfg.satuan} ${cfg.nama} dari Gudang Normal ke ${cfg.namaRak}.`
-          )
-        );
-      }
-
-      if (barangKedaluwarsa > 0) {
-        p.lastExpiredTick = this.tick;
-        this.emit(events, 'KEDALUWARSA', id, barangKedaluwarsa, `Expired ${cfg.nama}`, '#ea580c');
-        newLogs.push(
-          this.addLog(
-            'KEDALUWARSA',
-            id,
-            barangKedaluwarsa,
-            `Karyawan 3 memisahkan ${barangKedaluwarsa} ${cfg.satuan} ${cfg.nama} kedaluwarsa ke Gudang Barang Kedaluwarsa.`
           )
         );
       }
@@ -1280,6 +1524,7 @@ export class SystemDynamicsEngine {
       }
     }
 
+    this.updateExpiredTruckCall();
     const agg = computeAggregate(this.productIds, this.products);
     const point: HistoryPoint = {
       tick: this.tick,
@@ -1288,6 +1533,7 @@ export class SystemDynamicsEngine {
       stokEtalase: agg.stokEtalase,
       stokNormal: agg.stokNormal,
       stokKedaluwarsa: agg.stokKedaluwarsa,
+      stokAntreanKedaluwarsa: agg.stokAntreanKedaluwarsa,
       stokRusak: agg.stokRusak,
       stokFisik: agg.stokFisik,
       barangMasukTick: 0,
@@ -1310,8 +1556,9 @@ export class SystemDynamicsEngine {
 
   public serialize(): PersistedEngineState {
     return {
-      version: 2,
+      version: 4,
       tick: this.tick,
+      simulationStartDate: this.simulationStartDate,
       seq: this.seq,
       productIds: [...this.productIds],
       categories: [...this.categories],
@@ -1328,39 +1575,104 @@ export class SystemDynamicsEngine {
       shortageAlerts: Array.from(this.shortageAlerts.values()),
       autoDeliveryCursor: this.autoDeliveryCursor,
       lastAutoProductId: this.lastAutoProductId,
+      expiredTruckCallActive: this.expiredTruckCallActive,
     };
   }
 
   public hydrate(data: Partial<PersistedEngineState>): boolean {
-    if (!data || data.version !== 2 || !Array.isArray(data.productIds) || !data.products) {
+    if (!data || (data.version !== 2 && data.version !== 3 && data.version !== 4) || !Array.isArray(data.productIds) || !data.products) {
       return false;
     }
     if (data.productIds.length === 0) return false;
+    this.expiredCapacity = DEFAULT_EXPIRED_CAPACITY;
     this.tick = Number(data.tick) || 0;
+    const simulatedDaysElapsed = Math.floor((6 + this.tick) / 24);
+    const inferredStartDate = new Date(Date.now() - simulatedDaysElapsed * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    this.simulationStartDate = data.simulationStartDate || inferredStartDate;
     this.seq = Number(data.seq) || 1;
     this.productIds = [...data.productIds];
     this.categories = Array.isArray(data.categories) && data.categories.length > 0 ? [...data.categories] : [...DEFAULT_CATEGORIES];
     this.products = {};
+    let expiredAreaAssigned = 0;
     for (const id of this.productIds) {
-      const p = data.products[id];
-      if (!p) continue;
+      const saved = data.products[id];
+      if (!saved) continue;
+      const p = saved;
+      p.config = normalizeProductConfig(p.config);
+      if (data.version === 2) {
+        p.config.shelfLifeTicks = Math.max(1, p.config.shelfLifeTicks) * 24;
+        p.batches = (Array.isArray(p.batches) ? p.batches : []).map((batch) => ({
+          ...batch,
+          ageTicks: Math.max(0, Number(batch.ageTicks) || 0) * 24,
+          shelfLifeTicks: Math.max(1, Number(batch.shelfLifeTicks) || p.config.shelfLifeTicks / 24) * 24,
+        }));
+      }
+      p.stokGudang = Math.max(0, Math.floor(Number(p.stokGudang) || 0));
+      p.stokEtalase = Math.max(0, Math.floor(Number(p.stokEtalase) || 0));
+      p.stokKedaluwarsa = Math.max(0, Math.floor(Number(p.stokKedaluwarsa) || 0));
+      p.stokAntreanKedaluwarsa = Math.max(0, Math.floor(Number(p.stokAntreanKedaluwarsa) || 0));
+      p.stokRusak = Math.max(0, Math.floor(Number(p.stokRusak) || 0));
+      p.warehouseBatches = data.version >= 3 && Array.isArray(p.warehouseBatches)
+        ? p.warehouseBatches
+        : p.stokGudang > 0
+          ? [{ qty: p.stokGudang, ageTicks: 0, shelfLifeTicks: p.config.shelfLifeTicks, expiryDate: p.config.expiryDate }]
+          : [];
+      p.warehouseBatches = reconcileBatchQty(
+        p.warehouseBatches,
+        p.stokGudang,
+        p.config.shelfLifeTicks,
+        p.config.expiryDate
+      );
+      p.batches = reconcileBatchQty(
+        Array.isArray(p.batches) ? p.batches : [],
+        p.stokEtalase,
+        p.config.shelfLifeTicks,
+        p.config.expiryDate
+      );
       p.totalKeluar = Number(p.totalKeluar) || 0;
+      p.totalKedaluwarsa = Number(p.totalKedaluwarsa) || 0;
+      p.totalRusak = Number(p.totalRusak) || 0;
+      p.totalRetur = Math.max(0, Math.floor(Number(p.totalRetur) || 0));
+      p.totalPemusnahan = Math.max(0, Math.floor(Number(p.totalPemusnahan) || 0));
+      const areaQty = Math.min(p.stokKedaluwarsa, Math.max(0, this.expiredCapacity - expiredAreaAssigned));
+      p.stokAntreanKedaluwarsa += p.stokKedaluwarsa - areaQty;
+      p.stokKedaluwarsa = areaQty;
+      expiredAreaAssigned += areaQty;
       recalcProduct(p);
       this.products[id] = p;
     }
     this.productIds = this.productIds.filter((id) => Boolean(this.products[id]));
     if (this.productIds.length === 0) return false;
-    this.history = Array.isArray(data.history) && data.history.length > 0 ? data.history : [];
+    for (const id of this.productIds) {
+      const p = this.products[id];
+      const expiredWarehouseQty = p.warehouseBatches.filter(isBatchExpired).reduce((sum, batch) => sum + batch.qty, 0);
+      const expiredShelfQty = p.batches.filter(isBatchExpired).reduce((sum, batch) => sum + batch.qty, 0);
+      if (expiredWarehouseQty > 0) {
+        moveExpiredBatchesToQuarantine(p, p.warehouseBatches, this.products, DEFAULT_EXPIRED_CAPACITY);
+        p.stokGudang -= expiredWarehouseQty;
+      }
+      if (expiredShelfQty > 0) {
+        moveExpiredBatchesToQuarantine(p, p.batches, this.products, DEFAULT_EXPIRED_CAPACITY);
+        p.stokEtalase -= expiredShelfQty;
+      }
+      recalcProduct(p);
+    }
+    this.history = Array.isArray(data.history) && data.history.length > 0
+      ? data.history.map((point) => ({ ...point, stokAntreanKedaluwarsa: Number(point.stokAntreanKedaluwarsa) || 0 }))
+      : [];
     this.logs = Array.isArray(data.logs) ? data.logs : [];
     this.outboundHistory = Array.isArray(data.outboundHistory) ? data.outboundHistory : [];
     this.inboundHistory = Array.isArray(data.inboundHistory) ? data.inboundHistory : [];
     this.params = { ...DEFAULT_PARAMS, ...(data.params ?? {}) };
     this.warehouseMaxCapacity = Number(data.warehouseMaxCapacity) || DEFAULT_WAREHOUSE_CAPACITY;
     this.extraRacks = Number(data.extraRacks) || 0;
-    this.expiredCapacity = Number(data.expiredCapacity) || DEFAULT_EXPIRED_CAPACITY;
+    this.expiredCapacity = DEFAULT_EXPIRED_CAPACITY;
     this.damagedCapacity = Number(data.damagedCapacity) || DEFAULT_DAMAGED_CAPACITY;
     this.autoDeliveryCursor = Number(data.autoDeliveryCursor) || 0;
     this.lastAutoProductId = data.lastAutoProductId ?? null;
+    this.expiredTruckCallActive = Boolean(data.expiredTruckCallActive);
     this.shortageAlerts.clear();
     if (Array.isArray(data.shortageAlerts)) {
       for (const a of data.shortageAlerts) {
@@ -1380,6 +1692,7 @@ export class SystemDynamicsEngine {
           stokEtalase: agg.stokEtalase,
           stokNormal: agg.stokNormal,
           stokKedaluwarsa: agg.stokKedaluwarsa,
+          stokAntreanKedaluwarsa: agg.stokAntreanKedaluwarsa,
           stokRusak: agg.stokRusak,
           stokFisik: agg.stokFisik,
           barangMasukTick: 0,
@@ -1396,6 +1709,8 @@ export class SystemDynamicsEngine {
         },
       ];
     }
+    this.syncLatestHistoryTotals();
+    this.updateExpiredTruckCall();
     return true;
   }
 
@@ -1412,6 +1727,7 @@ export class SystemDynamicsEngine {
       clonedProducts[id] = {
         ...p,
         config: { ...p.config },
+        warehouseBatches: p.warehouseBatches.map((b) => ({ ...b })),
         batches: p.batches.map((b) => ({ ...b })),
       };
     }
@@ -1435,6 +1751,7 @@ export class SystemDynamicsEngine {
       history: this.history.slice(),
       logs: this.logs.slice(0, 100),
       params: { ...this.params },
+      expiredTruckCallActive: this.expiredTruckCallActive,
       selectedId,
       alertMessage: this.alertMessage,
     };

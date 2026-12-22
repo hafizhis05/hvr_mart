@@ -16,6 +16,7 @@ import { FIXTURE_LABELS, FIXTURE_TO_DEFAULT_PRODUCT, ZONE_CATALOG } from '../sim
 import { SimulationStore } from '../store/simulationStore';
 import { HvrMartScene, ProjectedLabel } from '../scene/hvrScene';
 import { CASHIER_PROFILE } from '../simulation/staffCatalog';
+import { getUnexpiredBatchQty, isBatchNearExpiry } from '../simulation/systemDynamics';
 import {
   drawFlowTotalsBarChart,
   drawProductComparisonChart,
@@ -27,7 +28,7 @@ const HVR_LOGO_URL = new URL('../../logo/logo.png', import.meta.url).href;
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: string }> = [
   { id: 'dashboard', label: 'Dashboard', icon: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>' },
   { id: 'visualisasi', label: 'Simulasi 3D', icon: '<path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path d="M3 7l9 5 9-5"/><path d="M12 22V12"/>' },
-  { id: 'karyawan', label: 'Karyawan (4)', icon: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 014-4h4a4 4 0 014 4v2"/><circle cx="17" cy="8" r="2.5"/><path d="M18 14a3 3 0 013 3v3"/>' },
+  { id: 'karyawan', label: 'Karyawan (5)', icon: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 014-4h4a4 4 0 014 4v2"/><circle cx="17" cy="8" r="2.5"/><path d="M18 14a3 3 0 013 3v3"/>' },
   { id: 'persediaan', label: 'Data Persediaan', icon: '<path d="M3 6h18M3 12h18M3 18h18"/>' },
   { id: 'barang_keluar', label: 'Barang Keluar (Kasir)', icon: '<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M12 11v6M9 14l3 3 3-3"/>' },
   { id: 'stock_flow', label: 'Stock and Flow', icon: '<rect x="3" y="4" width="6" height="6" rx="1"/><rect x="15" y="14" width="6" height="6" rx="1"/><path d="M9 7h4a2 2 0 012 2v5"/><path d="M13 12l2 2 2-2"/>' },
@@ -52,6 +53,8 @@ const LOG_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'RESTOCK_BERHASIL', label: 'Restock' },
   { id: 'BARANG_KELUAR', label: 'Barang Keluar' },
   { id: 'KEDALUWARSA', label: 'Kedaluwarsa' },
+  { id: 'RETUR_KE_SUPPLIER', label: 'Retur ke Supplier' },
+  { id: 'PEMUSNAHAN', label: 'Pemusnahan' },
   { id: 'RUSAK', label: 'Rusak' },
   { id: 'SALAH_KIRIM', label: 'Salah Kirim' },
   { id: 'STOK_GUDANG_KURANG', label: 'Stok Kurang' },
@@ -62,6 +65,7 @@ const TEAM_META: Array<{ id: StaffTeam; label: string; color: string }> = [
   { id: 'RESTOCK', label: 'K2 · Restock', color: '#15803d' },
   { id: 'QC', label: 'K3 · Cek Expired & Rusak', color: '#ea580c' },
   { id: 'KASIR', label: 'K4 · Kasir', color: '#15803d' },
+  { id: 'RETUR_PEMUSNAHAN', label: 'K5 · Retur & Pemusnahan', color: '#c2410c' },
 ];
 
 function fmtIdNum(n: number): string {
@@ -232,7 +236,7 @@ export class AppUI {
 
                 <div class="viewport-badge">
                   <strong>Miniatur 3D HVR Mart</strong>
-                  <span> · 4 Karyawan Operasional · Klik rak / zona gudang</span>
+                  <span> · 5 Karyawan Operasional · Klik rak / zona gudang</span>
                 </div>
 
                 <div id="truck-status-badge" class="truck-status-badge" aria-live="polite"></div>
@@ -840,9 +844,28 @@ export class AppUI {
           </div>
 
           <label class="field-group">
-            <span>Tanggal Kedaluwarsa (opsional)</span>
+            <span>Tanggal Kedaluwarsa Batch Awal (opsional)</span>
             <input type="date" id="np-exp" />
           </label>
+          <div class="section-meta">Tanggal ini menjadi batas umur batch dalam hari simulasi; masa simpan menjadi cadangan bila tanggal tidak diisi.</div>
+
+          <div class="field-row-3">
+          <label class="field-group">
+            <span>Masa Simpan (hari simulasi)</span>
+            <input type="number" id="np-shelf-life" min="1" max="3650" value="365" required />
+          </label>
+          <label class="field-group">
+            <span>Batas Hampir Expired (hari)</span>
+            <input type="number" id="np-near-expiry" min="0" max="3650" value="30" required />
+          </label>
+          <label class="field-group">
+            <span>Bisa diretur?</span>
+            <select id="np-can-return">
+              <option value="true" selected>Bisa diretur</option>
+              <option value="false">Tidak bisa diretur</option>
+            </select>
+          </label>
+          </div>
 
           <label class="field-group">
             <span>Deskripsi Produk</span>
@@ -863,10 +886,18 @@ export class AppUI {
     const katSel = this.modalHostEl.querySelector('#np-kat-sel') as HTMLSelectElement;
     const katCustomWrap = this.modalHostEl.querySelector('#np-kat-custom-wrap') as HTMLElement;
     const katCustomInput = this.modalHostEl.querySelector('#np-kat-custom') as HTMLInputElement;
+    const canReturnSelect = this.modalHostEl.querySelector('#np-can-return') as HTMLSelectElement;
     const errBox = this.modalHostEl.querySelector('#np-error') as HTMLElement;
+    let returnabilityChanged = false;
 
     katSel.addEventListener('change', () => {
       katCustomWrap.classList.toggle('hidden', katSel.value !== '__NEW__');
+      if (!returnabilityChanged) {
+        canReturnSelect.value = ['Makanan', 'Minuman'].includes(katSel.value) ? 'true' : 'false';
+      }
+    });
+    canReturnSelect.addEventListener('change', () => {
+      returnabilityChanged = true;
     });
 
     this.modalHostEl.querySelector('#m-close')?.addEventListener('click', () => this.closeModal());
@@ -889,6 +920,9 @@ export class AppUI {
         stokMinimum: Number((this.modalHostEl.querySelector('#np-min') as HTMLInputElement).value),
         kapasitasPenyimpanan: Number((this.modalHostEl.querySelector('#np-kap') as HTMLInputElement).value),
         expiryDate: (this.modalHostEl.querySelector('#np-exp') as HTMLInputElement).value || undefined,
+        shelfLifeDays: Number((this.modalHostEl.querySelector('#np-shelf-life') as HTMLInputElement).value),
+        nearExpiryDays: Number((this.modalHostEl.querySelector('#np-near-expiry') as HTMLInputElement).value),
+        canReturn: (this.modalHostEl.querySelector('#np-can-return') as HTMLSelectElement).value === 'true',
         deskripsi: (this.modalHostEl.querySelector('#np-desc') as HTMLTextAreaElement).value,
       });
 
@@ -1070,7 +1104,7 @@ export class AppUI {
         <div class="kpi-card">
           <div class="kpi-label">Kedaluwarsa</div>
           <div class="kpi-value val-expired">${agg.stokKedaluwarsa}</div>
-          <div class="kpi-sub">Gudang oranye (${cap.expiredUsed}/${cap.expiredCapacity})</div>
+          <div class="kpi-sub">Area ${cap.expiredUsed}/${cap.expiredCapacity} · Antrean ${cap.expiredQueued}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Rusak / Salah Kirim</div>
@@ -1098,7 +1132,7 @@ export class AppUI {
         </div>
       </div>
 
-      <div class="team-strip" aria-label="Ringkasan Aktivitas 4 Karyawan">
+      <div class="team-strip" aria-label="Ringkasan Aktivitas 5 Karyawan">
         ${teamSummary}
       </div>
     `;
@@ -1154,6 +1188,32 @@ export class AppUI {
       return;
     }
 
+    if (id === 'expired_delivery_truck') {
+      const truck = this.scene?.getExpiredTruckSnapshot();
+      this.inspectorEl.innerHTML = `
+        <div class="inspector-head">
+          <div>
+            <div class="inspector-title">Truk Retur &amp; Pemusnahan</div>
+            <div class="section-meta">${truck?.label ?? 'Menunggu panggilan'}</div>
+          </div>
+          <button type="button" class="inspector-close" id="ins-close" aria-label="Tutup">×</button>
+        </div>
+        <div class="section-meta">Status: <strong class="mono">${truck?.state ?? 'WAITING'}</strong></div>
+        <div class="inspector-stats">
+          <div class="inspector-stat">
+            <div class="kpi-label">Retur ke Supplier</div>
+            <div class="mono val-green" style="font-size:15px;font-weight:700">${truck?.returnQty ?? 0} unit</div>
+          </div>
+          <div class="inspector-stat">
+            <div class="kpi-label">Pemusnahan</div>
+            <div class="mono val-danger" style="font-size:15px;font-weight:700">${truck?.disposalQty ?? 0} unit</div>
+          </div>
+        </div>
+      `;
+      this.inspectorEl.querySelector('#ins-close')?.addEventListener('click', () => this.store.selectObject(null));
+      return;
+    }
+
     if (id in FIXTURE_LABELS) {
       const fid = id as FixtureId;
       const mapped = snap.productIds.map((pid) => snap.products[pid]).filter((p) => p && p.config.fixtureId === fid);
@@ -1205,6 +1265,16 @@ export class AppUI {
       else if (z.id === 'staging_restock') val = `${snap.aggregate.totalRestock} unit`;
       else if (z.id === 'damaged_zone') val = `${snap.aggregate.stokRusak} / ${snap.capacity.damagedCapacity} unit`;
       else if (z.id === 'expired_zone') val = `${snap.aggregate.stokKedaluwarsa} / ${snap.capacity.expiredCapacity} unit`;
+      else if (z.id === 'expired_loading_dock') {
+        const truck = this.scene?.getExpiredTruckSnapshot();
+        val = `Retur ${truck?.returnQty ?? 0} · Pemusnahan ${truck?.disposalQty ?? 0} · ${truck?.label ?? 'Menunggu panggilan'}`;
+      } else if (z.id === 'destruction_container') {
+        const disposalQty = snap.productIds.reduce((total, productId) => {
+          const product = snap.products[productId];
+          return total + (product && !product.config.canReturn ? product.stokKedaluwarsa : 0);
+        }, 0);
+        val = `${disposalQty} unit menunggu pemusnahan`;
+      }
       else if (z.id === 'staff_corridor')
         val = `${snap.aggregate.totalRestock + snap.aggregate.stokRusak + snap.aggregate.stokKedaluwarsa} unit`;
 
@@ -1235,6 +1305,8 @@ export class AppUI {
     if (st === 'Menunggu truk') return 'st-wait';
     if (st === 'Membawa barang') return 'st-carry';
     if (st === 'Memeriksa produk') return 'st-check';
+    if (st === 'Merusak kemasan') return 'st-check';
+    if (st === 'Memuat barang') return 'st-done';
     if (st === 'Sedang bekerja') return 'st-work';
     if (st === 'Menyelesaikan tugas') return 'st-done';
     return '';
@@ -1249,8 +1321,8 @@ export class AppUI {
       this.pagePanelEl.innerHTML = `
         <div class="page-header">
           <div>
-            <div class="page-title">Aktivitas 4 Karyawan Operasional</div>
-            <div class="page-sub">K1 Penerimaan Barang · K2 Restock Rak · K3 Pemeriksaan Kedaluwarsa &amp; Rusak · K4 Kasir</div>
+            <div class="page-title">Aktivitas 5 Karyawan</div>
+            <div class="page-sub">K1 Penerimaan Barang · K2 Restock Rak · K3 Pemeriksaan Kedaluwarsa &amp; Rusak · K5 Retur &amp; Pemusnahan · K4 Kasir</div>
           </div>
         </div>
         <div class="staff-grid">
@@ -1330,7 +1402,7 @@ export class AppUI {
           </div>
           <div class="cap-zones-mini">
             <span>Gudang Stok Normal: <strong class="mono val-green">${fmtIdNum(cap.usedUnits)} / ${fmtIdNum(cap.maxCapacity)}</strong> (${cap.extraRacks} rak tambahan)</span>
-            <span>Gudang Kedaluwarsa: <strong class="mono val-expired">${fmtIdNum(cap.expiredUsed)} / ${fmtIdNum(cap.expiredCapacity)}</strong></span>
+            <span>Area kedaluwarsa: <strong class="mono val-expired">${fmtIdNum(cap.expiredUsed)} / ${fmtIdNum(cap.expiredCapacity)}</strong> · Antrean: <strong class="mono val-warning">${fmtIdNum(cap.expiredQueued)}</strong>${cap.expiredTruckCallActive ? ' · Truk dipanggil' : ''}</span>
             <span>Gudang Rusak / Salah Kirim: <strong class="mono val-damaged">${fmtIdNum(cap.damagedUsed)} / ${fmtIdNum(cap.damagedCapacity)}</strong></span>
           </div>
           ${this.capacityFeedback ? `<div class="${this.capacityFeedback.ok ? 'form-success' : 'form-error'}" style="margin-top:8px">${escapeHtml(this.capacityFeedback.msg)}</div>` : ''}
@@ -1371,6 +1443,7 @@ export class AppUI {
                   <th class="num-col">Expired</th>
                   <th class="num-col">Rusak</th>
                   <th>Kedaluwarsa</th>
+                  <th>Retur &amp; Hampir Expired</th>
                   <th>Status</th>
                   <th>Aksi</th>
                 </tr>
@@ -1381,11 +1454,14 @@ export class AppUI {
                     const p = snap.products[id];
                     const stCls =
                       p.statusEtalase === 'HABIS' ? 'val-danger' : p.statusEtalase === 'MENIPIS' ? 'val-warning' : 'val-green';
+                    const nearExpiryQty = p.batches
+                      .filter((batch) => isBatchNearExpiry(batch, p.config.nearExpiryDays ?? 30))
+                      .reduce((total, batch) => total + batch.qty, 0);
                     return `
                       <tr>
                         <td class="cell-product" data-label="Produk">
                           <button type="button" class="inv-row-btn" data-jump-fix="${p.config.fixtureId}">${escapeHtml(p.config.nama)}</button>
-                          <div class="section-meta">${escapeHtml(p.config.satuan)} · Min ${p.config.safetyStockEtalase} · Kap ${p.config.maxGudang}</div>
+                          <div class="section-meta">${escapeHtml(p.config.satuan)} · Min ${p.config.safetyStockEtalase} · Kap ${p.config.maxGudang} · Hampir Expired ${nearExpiryQty}</div>
                         </td>
                         <td class="cell-meta" data-label="Kategori">${escapeHtml(p.config.kategori)}</td>
                         <td class="num-col" data-label="Gudang">${p.stokGudang}</td>
@@ -1395,6 +1471,16 @@ export class AppUI {
                         <td class="num-col val-expired" data-label="Expired">${p.stokKedaluwarsa}</td>
                         <td class="num-col val-damaged" data-label="Rusak">${p.stokRusak}</td>
                         <td class="mono cell-meta" data-label="Kedaluwarsa" style="font-size:11px;white-space:nowrap">${p.config.expiryDate || '-'}</td>
+                        <td data-label="Aturan Retur &amp; Hampir Expired">
+                          <select data-returnable data-pid="${id}" aria-label="Status retur ${escapeHtml(p.config.nama)}">
+                            <option value="true" ${p.config.canReturn ? 'selected' : ''}>Bisa diretur</option>
+                            <option value="false" ${p.config.canReturn ? '' : 'selected'}>Pemusnahan</option>
+                          </select>
+                          <label class="section-meta">Hampir expired dalam
+                            <input type="number" data-near-expiry-days data-pid="${id}" min="0" max="3650" value="${p.config.nearExpiryDays ?? 30}" style="width:68px" /> hari
+                          </label>
+                          <button type="button" class="mini-btn" data-save-expiry-config data-pid="${id}">Simpan</button>
+                        </td>
                         <td class="cell-status ${stCls}" data-label="Status" style="font-weight:700;white-space:nowrap">${p.statusEtalase}</td>
                         <td class="cell-actions" data-label="Aksi">
                           <button type="button" class="mini-btn act-masuk-mini" data-p-act="masuk" data-pid="${id}">+Masuk</button>
@@ -1463,6 +1549,23 @@ export class AppUI {
           else if (act === 'rusak') this.openStockActionModal('damaged', pid);
         });
       });
+      this.pagePanelEl.querySelectorAll('[data-save-expiry-config]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const pid = (el as HTMLElement).dataset.pid!;
+          const row = (el as HTMLElement).closest('tr');
+          const returnable = row?.querySelector('[data-returnable]') as HTMLSelectElement | null;
+          const nearExpiryDays = row?.querySelector('[data-near-expiry-days]') as HTMLInputElement | null;
+          if (!returnable || !nearExpiryDays) return;
+          const result = this.store.updateProductConfig(pid, {
+            canReturn: returnable.value === 'true',
+            nearExpiryDays: Number(nearExpiryDays.value),
+          });
+          this.productFeedback = result.ok
+            ? { ok: true, msg: `Aturan retur dan hampir expired untuk ${this.latestSnap.products[pid].config.nama} diperbarui.` }
+            : { ok: false, msg: result.error || 'Gagal memperbarui aturan produk.' };
+          this.renderPageContent(this.latestSnap);
+        });
+      });
       return;
     }
 
@@ -1496,7 +1599,8 @@ export class AppUI {
                   ${snap.productIds
                     .map((id) => {
                       const p = snap.products[id];
-                      return `<option value="${id}">${escapeHtml(p.config.nama)} — Etalase: ${p.stokEtalase} ${escapeHtml(p.config.satuan)} (Gudang: ${p.stokGudang})</option>`;
+                      const sellable = getUnexpiredBatchQty(p.batches);
+                      return `<option value="${id}">${escapeHtml(p.config.nama)} — Layak jual: ${sellable} ${escapeHtml(p.config.satuan)} (Etalase: ${p.stokEtalase})</option>`;
                     })
                     .join('')}
                 </select>
@@ -1519,7 +1623,7 @@ export class AppUI {
               </label>
 
               <div id="out-preview" class="modal-cap-note mono">
-                Stok etalase saat ini: ${selectedProd?.stokEtalase ?? 0} → setelah dicatat: ${Math.max(0, (selectedProd?.stokEtalase ?? 0) - 5)}
+                Stok layak jual saat ini: ${selectedProd ? getUnexpiredBatchQty(selectedProd.batches) : 0}
               </div>
 
               ${!CASHIER_PROFILE?.nama.trim() ? '<div class="form-error">Petugas kasir belum tersedia. Transaksi penjualan tidak dapat diproses.</div>' : ''}
@@ -1613,12 +1717,13 @@ export class AppUI {
         const p = this.latestSnap.products[outProdSel.value];
         const q = Math.max(0, Number(outQtyInput.value) || 0);
         if (!p) return;
+        const sellable = getUnexpiredBatchQty(p.batches);
         outUnit.textContent = p.config.satuan;
-        const ok = q <= p.stokEtalase;
+        const ok = q <= sellable;
         outPreview.className = `modal-cap-note mono ${ok ? '' : 'cap-danger'}`;
         outPreview.textContent = ok
-          ? `Stok etalase ${p.config.nama}: ${p.stokEtalase} → ${p.stokEtalase - q} ${p.config.satuan} (Stok gudang tetap ${p.stokGudang})`
-          : `Stok etalase tidak cukup! Tersedia: ${p.stokEtalase} ${p.config.satuan}, diminta: ${q}`;
+          ? `Stok layak jual ${p.config.nama}: ${sellable} → ${sellable - q} ${p.config.satuan} (Etalase ${p.stokEtalase}, termasuk nonlayak bila ada)`
+          : `Stok layak jual tidak cukup! Tersedia: ${sellable} ${p.config.satuan}, diminta: ${q}. Barang expired tidak dapat dijual.`;
       };
       outProdSel.addEventListener('change', updatePreview);
       outQtyInput.addEventListener('input', updatePreview);
@@ -1651,13 +1756,13 @@ export class AppUI {
         <div class="page-header">
           <div>
             <div class="page-title">Diagram Stock and Flow — System Dynamics</div>
-            <div class="page-sub">4 variabel stok + Flow Out (Barang Keluar manual melalui Kasir)</div>
+            <div class="page-sub">4 stok dan flow keluar Kasir, Retur ke Supplier, serta Pemusnahan</div>
           </div>
         </div>
 
         <div class="card-white">
           <div class="card-title">Diagram Stok &amp; Aliran Langsung</div>
-          <svg class="sd-diagram-svg" viewBox="0 0 980 295" role="img" aria-label="Diagram Stock and Flow HVR Mart">
+          <svg class="sd-diagram-svg" viewBox="0 0 980 360" role="img" aria-label="Diagram Stock and Flow HVR Mart">
             <defs>
               <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
@@ -1673,6 +1778,12 @@ export class AppUI {
               </marker>
               <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+              </marker>
+              <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+              </marker>
+              <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
               </marker>
             </defs>
 
@@ -1691,6 +1802,10 @@ export class AppUI {
             <path d="M 650 126 L 650 224 L 710 224" fill="none" stroke="#ea580c" stroke-width="2.5" marker-end="url(#arr-orange)"/>
             <path d="M 605 126 L 605 176 L 370 176 L 370 190" fill="none" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#arr-purple)"/>
             <text x="488" y="168" text-anchor="middle" font-size="10" font-weight="700" fill="#7c3aed">Rusak Kemasan</text>
+            <path d="M 560 264 L 560 280 L 600 280 L 600 300" fill="none" stroke="#0f766e" stroke-width="2.5" marker-end="url(#arr-teal)"/>
+            <text x="590" y="294" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f766e">Retur (${agg.totalRetur})</text>
+            <path d="M 670 264 L 670 280 L 845 280 L 845 300" fill="none" stroke="#b91c1c" stroke-width="2.5" marker-end="url(#arr-red)"/>
+            <text x="805" y="294" text-anchor="middle" font-size="9.5" font-weight="700" fill="#b91c1c">Pemusnahan (${agg.totalPemusnahan})</text>
 
             <rect x="20" y="50" width="145" height="76" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
             <text x="92" y="80" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1d4ed8">PEMASOK (TRUK)</text>
@@ -1715,6 +1830,14 @@ export class AppUI {
             <rect x="520" y="190" width="190" height="74" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2.2"/>
             <text x="615" y="216" text-anchor="middle" font-size="10.5" font-weight="700" fill="#c2410c">STOK KEDALUWARSA</text>
             <text x="615" y="244" text-anchor="middle" font-size="20" font-weight="800" font-family="IBM Plex Mono, monospace" fill="#ea580c">${agg.stokKedaluwarsa}</text>
+
+            <rect x="510" y="300" width="190" height="48" rx="8" fill="#f0fdfa" stroke="#0f766e" stroke-width="2"/>
+            <text x="605" y="320" text-anchor="middle" font-size="10.5" font-weight="800" fill="#0f766e">RETUR KE SUPPLIER</text>
+            <text x="605" y="338" text-anchor="middle" font-size="9.5" fill="#475569">K5 · ${agg.totalRetur} unit</text>
+
+            <rect x="735" y="300" width="225" height="48" rx="8" fill="#fef2f2" stroke="#b91c1c" stroke-width="2"/>
+            <text x="847" y="320" text-anchor="middle" font-size="10.5" font-weight="800" fill="#b91c1c">PEMUSNAHAN</text>
+            <text x="847" y="338" text-anchor="middle" font-size="9.5" fill="#475569">K5 · ${agg.totalPemusnahan} unit</text>
           </svg>
         </div>
 
@@ -1724,7 +1847,8 @@ export class AppUI {
             <div class="sd-eq" style="margin-top:8px">
               StokNormalGudang = GudangSebelumnya + BarangMasukLayak - Restock<br/>
               StokNormalEtalase = EtalaseSebelumnya + Restock - BarangKeluar - Kedaluwarsa - Rusak<br/>
-              StokKedaluwarsa = KedaluwarsaSebelumnya + BarangKedaluwarsa<br/>
+              StokKedaluwarsa(t) = StokKedaluwarsa(t-1) + Masuk Gudang/Etalase/Antrean - Retur - Pemusnahan<br/>
+              Antrean(t) = Antrean(t-1) + Expired tidak tertampung - Antrean masuk area<br/>
               StokRusak = RusakSebelumnya + BarangRusak / SalahKirim<br/>
               FlowOut (BarangKeluar) = Dicatat manual melalui menu Kasir (${agg.totalKeluar} unit)<br/>
               <strong>Total Stok Normal = Gudang + Etalase (${agg.stokNormal})</strong>
@@ -1801,7 +1925,7 @@ export class AppUI {
         <div class="page-header">
           <div>
             <div class="page-title">Grafik Persediaan Real-Time</div>
-            <div class="page-sub">Data Simulasi · Termasuk Flow Out (Barang Keluar manual dari menu Kasir)</div>
+            <div class="page-sub">Data Simulasi · Flow Kasir, Retur ke Supplier, dan Pemusnahan</div>
           </div>
         </div>
         <div class="card-white">
@@ -1843,6 +1967,8 @@ export class AppUI {
           barangKeluar: agg.totalKeluar,
           kedaluwarsa: agg.totalKedaluwarsa,
           rusak: agg.totalRusak,
+          retur: agg.totalRetur,
+          pemusnahan: agg.totalPemusnahan,
         });
       }
       if (compC) drawProductComparisonChart(compC, snap.productIds, snap.products);
@@ -1865,6 +1991,8 @@ export class AppUI {
         KEDALUWARSA: '#ea580c',
         RUSAK: '#7c3aed',
         SALAH_KIRIM: '#7c3aed',
+        RETUR_KE_SUPPLIER: '#0f766e',
+        PEMUSNAHAN: '#b91c1c',
         PERINGATAN_ROP: '#ca8a04',
         SISTEM: '#475569',
       };
@@ -1964,11 +2092,12 @@ export class AppUI {
           </div>
         </div>
         <div class="card-white">
-          <div class="card-title">Identitas 4 Karyawan Operasional</div>
+          <div class="card-title">Identitas 5 Karyawan</div>
           <div class="staff-grid" style="margin-top:10px">
             <div class="inspector-stat"><strong class="val-inbound">Biru — K1 Budi (Penerimaan)</strong><div class="section-meta">Menunggu truk tiba &amp; pintu terbuka, membongkar kardus satu per satu ke Area Penerimaan.</div></div>
             <div class="inspector-stat"><strong class="val-green">Hijau — K2 Andi (Restock)</strong><div class="section-meta">Memeriksa rak kosong/menipis &amp; mengisi ulang dari Gudang Stok Normal.</div></div>
             <div class="inspector-stat"><strong class="val-expired">Oranye — K3 Sari (QC)</strong><div class="section-meta">Memeriksa kedaluwarsa, kerusakan &amp; salah kirim lalu memisahkan ke rak khusus.</div></div>
+            <div class="inspector-stat"><strong style="color:#c2410c">Merah bata — K5 Rina (Retur &amp; Pemusnahan)</strong><div class="section-meta">Menyortir stok kedaluwarsa, merusak kemasan yang tidak dapat diretur, lalu memuat barang ke truk khusus.</div></div>
             <div class="inspector-stat"><strong class="val-green">Hijau — K4 ${escapeHtml(CASHIER_PROFILE?.nama || 'Kasir belum ditetapkan')} (Kasir)</strong><div class="section-meta">Melayani transaksi penjualan dan mencatat barang keluar di Area Kasir / Checkout.</div></div>
           </div>
         </div>

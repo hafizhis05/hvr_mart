@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { ZoneId } from '../types/inventory';
-import { BUILDING, ZONE_CENTERS } from './layoutCoords';
+import {
+  BUILDING,
+  EXPIRED_ACCESS_DOOR,
+  EXPIRED_ACCESS_DOOR_APPROACH,
+  EXPIRED_ACCESS_OUTSIDE_DOOR,
+  EXPIRED_ACCESS_TO_TRUCK_ROUTE,
+  EXPIRED_AREA_PICKUP_POINT,
+  EXPIRED_AREA_STAFF_HOME,
+  ZONE_CENTERS,
+} from './layoutCoords';
 import {
   createAsphaltTexture,
   createCardboardTexture,
@@ -20,6 +29,7 @@ export interface BuildingEnvironment {
   updateReceivingVisuals: (crateCount: number) => void;
   updateExtraRacks: (extraRackCount: number) => void;
   dockShutter: THREE.Mesh;
+  destructionPackage: THREE.Mesh;
 }
 
 function buildLowPolyCar(bodyColor: number): THREE.Group {
@@ -186,6 +196,12 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   truckRoadEW.receiveShadow = true;
   group.add(truckRoadEW);
 
+  // Separate return/disposal lane joins the existing rear cross-road west of the building.
+  const expiredTruckRoad = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.045, 18.5), asphaltMat);
+  expiredTruckRoad.position.set(-16.1, 0.005, -11.75);
+  expiredTruckRoad.receiveShadow = true;
+  group.add(expiredTruckRoad);
+
   // Main front street running East-West
   const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(90, 0.04, 5.2), asphaltMat);
   mainStreet.position.set(0, 0.002, 19.6);
@@ -220,6 +236,12 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
     const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 1.8), yellowLineMat);
     dash.rotation.x = -Math.PI / 2;
     dash.position.set(13.1, 0.032, z);
+    group.add(dash);
+  }
+  for (let z = -20.0; z <= -3.2; z += 3.6) {
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 1.8), yellowLineMat);
+    dash.rotation.x = -Math.PI / 2;
+    dash.position.set(-16.1, 0.032, z);
     group.add(dash);
   }
 
@@ -341,12 +363,64 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
   backWall.receiveShadow = true;
   group.add(backWall);
 
-  // West wall (-X) full height
-  const westWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, BUILDING.maxZ - BUILDING.minZ), wallExtMat);
-  westWall.position.set(BUILDING.minX + wallT / 2, BUILDING.floorY + h / 2, (BUILDING.minZ + BUILDING.maxZ) / 2);
-  westWall.castShadow = true;
-  westWall.receiveShadow = true;
-  group.add(westWall);
+  // West wall (-X) keeps a dedicated service opening for expired goods.
+  const westWallX = BUILDING.minX + wallT / 2;
+  const accessDoorMinZ = EXPIRED_ACCESS_DOOR.centerZ - EXPIRED_ACCESS_DOOR.width / 2;
+  const accessDoorMaxZ = EXPIRED_ACCESS_DOOR.centerZ + EXPIRED_ACCESS_DOOR.width / 2;
+  [
+    { minZ: BUILDING.minZ, maxZ: accessDoorMinZ },
+    { minZ: accessDoorMaxZ, maxZ: BUILDING.maxZ },
+  ].forEach(({ minZ, maxZ }) => {
+    const segment = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, maxZ - minZ), wallExtMat);
+    segment.position.set(westWallX, BUILDING.floorY + h / 2, (minZ + maxZ) / 2);
+    segment.castShadow = true;
+    segment.receiveShadow = true;
+    group.add(segment);
+  });
+
+  const westDoorHeader = new THREE.Mesh(
+    new THREE.BoxGeometry(wallT, h - EXPIRED_ACCESS_DOOR.height, EXPIRED_ACCESS_DOOR.width),
+    wallTrimMat
+  );
+  westDoorHeader.position.set(
+    westWallX,
+    BUILDING.floorY + (h + EXPIRED_ACCESS_DOOR.height) / 2,
+    EXPIRED_ACCESS_DOOR.centerZ
+  );
+  westDoorHeader.castShadow = true;
+  group.add(westDoorHeader);
+
+  const accessFrameMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.48, metalness: 0.12 });
+  [-1, 1].forEach((side) => {
+    const jamb = new THREE.Mesh(new THREE.BoxGeometry(wallT + 0.08, EXPIRED_ACCESS_DOOR.height, 0.12), accessFrameMat);
+    jamb.position.set(
+      westWallX,
+      BUILDING.floorY + EXPIRED_ACCESS_DOOR.height / 2,
+      EXPIRED_ACCESS_DOOR.centerZ + side * (EXPIRED_ACCESS_DOOR.width / 2 + 0.06)
+    );
+    jamb.castShadow = true;
+    group.add(jamb);
+  });
+
+  const accessSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.6, 0.42),
+    new THREE.MeshStandardMaterial({
+      map: createWarehouseZoneSignTexture('AKSES BARANG KEDALUWARSA', 'RETUR / PEMUSNAHAN', '#f97316', maxAniso),
+      roughness: 0.55,
+      side: THREE.DoubleSide,
+    })
+  );
+  accessSign.rotation.y = Math.PI / 2;
+  accessSign.position.set(westWallX, BUILDING.floorY + 2.85, EXPIRED_ACCESS_DOOR.centerZ);
+  group.add(accessSign);
+
+  const accessThreshold = new THREE.Mesh(
+    new THREE.PlaneGeometry(wallT + 0.16, EXPIRED_ACCESS_DOOR.width - 0.18),
+    new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.72, polygonOffset: true, polygonOffsetFactor: -1 })
+  );
+  accessThreshold.rotation.x = -Math.PI / 2;
+  accessThreshold.position.set(westWallX, BUILDING.floorY + 0.018, EXPIRED_ACCESS_DOOR.centerZ);
+  group.add(accessThreshold);
 
   // East wall (+X): cutaway in sales section, full in warehouse with Roll-Up Loading Dock Door!
   const eastBackSeg = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, 2.2), warehouseWallMat);
@@ -594,6 +668,8 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
     { id: 'staging_restock', label: 'SIAP RESTOCK', color: '#16a34a', w: 2.5, d: 2.4, x: 2.8, z: -3.4 },
     { id: 'damaged_zone', label: 'RUSAK/SALAH KIRIM', color: '#7c3aed', w: 2.9, d: 2.4, x: -7.1, z: -3.15 },
     { id: 'expired_zone', label: 'KEDALUWARSA', color: '#ea580c', w: 2.9, d: 2.4, x: -7.1, z: -5.85 },
+    { id: 'expired_loading_dock', label: 'MUAT RETUR / PEMUSNAHAN', color: '#f97316', w: 3.6, d: 3.2, x: -14.25, z: -5.85 },
+    { id: 'destruction_container', label: 'KONTENER PEMUSNAHAN', color: '#991b1b', w: 2.8, d: 2.6, x: -8.0, z: -12.8 },
   ];
 
   zonesToPaint.forEach((z) => {
@@ -614,6 +690,105 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
     group.add(pad);
     hitboxes.push(createZoneHitbox(z.id, z.w, 1.5, z.d, z.x, BUILDING.floorY, z.z));
   });
+
+  const accessPathMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.78,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const addAccessPath = (widthX: number, lengthZ: number, x: number, z: number, y: number) => {
+    const path = new THREE.Mesh(new THREE.PlaneGeometry(widthX, lengthZ), accessPathMat);
+    path.rotation.x = -Math.PI / 2;
+    path.position.set(x, y, z);
+    group.add(path);
+  };
+
+  const warehousePathEndX = EXPIRED_AREA_STAFF_HOME.x;
+  const warehousePathStartX = -4.5;
+  addAccessPath(
+    warehousePathEndX - warehousePathStartX,
+    0.58,
+    (warehousePathEndX + warehousePathStartX) / 2,
+    EXPIRED_AREA_PICKUP_POINT.z,
+    BUILDING.floorY + 0.018
+  );
+  addAccessPath(
+    0.38,
+    Math.abs(EXPIRED_ACCESS_DOOR_APPROACH.z - EXPIRED_AREA_PICKUP_POINT.z),
+    EXPIRED_ACCESS_DOOR_APPROACH.x,
+    (EXPIRED_ACCESS_DOOR_APPROACH.z + EXPIRED_AREA_PICKUP_POINT.z) / 2,
+    BUILDING.floorY + 0.018
+  );
+
+  const outsidePathX = EXPIRED_ACCESS_OUTSIDE_DOOR.x;
+  const truckApproach = EXPIRED_ACCESS_TO_TRUCK_ROUTE[0];
+  const outsidePathMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.88 });
+  const outsidePathLeg = new THREE.Mesh(
+    new THREE.BoxGeometry(0.9, 0.045, Math.abs(truckApproach.z - EXPIRED_ACCESS_OUTSIDE_DOOR.z) + 0.9),
+    outsidePathMat
+  );
+  outsidePathLeg.position.set(
+    outsidePathX,
+    0.0225,
+    (truckApproach.z + EXPIRED_ACCESS_OUTSIDE_DOOR.z) / 2
+  );
+  outsidePathLeg.receiveShadow = true;
+  group.add(outsidePathLeg);
+
+  const outsidePathRun = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.abs(EXPIRED_ACCESS_TO_TRUCK_ROUTE[1].x - outsidePathX) + 0.9, 0.045, 0.9),
+    outsidePathMat
+  );
+  outsidePathRun.position.set(
+    (EXPIRED_ACCESS_TO_TRUCK_ROUTE[1].x + outsidePathX) / 2,
+    0.0225,
+    EXPIRED_ACCESS_TO_TRUCK_ROUTE[1].z
+  );
+  outsidePathRun.receiveShadow = true;
+  group.add(outsidePathRun);
+
+  addAccessPath(
+    Math.abs(EXPIRED_ACCESS_DOOR_APPROACH.x - EXPIRED_ACCESS_OUTSIDE_DOOR.x),
+    0.58,
+    (EXPIRED_ACCESS_DOOR_APPROACH.x + EXPIRED_ACCESS_OUTSIDE_DOOR.x) / 2,
+    EXPIRED_ACCESS_DOOR.centerZ,
+    BUILDING.floorY + 0.018
+  );
+
+  const destructionContainer = new THREE.Group();
+  destructionContainer.position.set(-8.0, BUILDING.floorY, -12.8);
+  const containerMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.82, metalness: 0.12 });
+  const containerBase = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.72, 1.6), containerMat);
+  containerBase.position.y = 0.48;
+  containerBase.castShadow = true;
+  containerBase.receiveShadow = true;
+  destructionContainer.add(containerBase);
+  const containerRim = new THREE.Mesh(
+    new THREE.BoxGeometry(1.92, 0.12, 1.72),
+    new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.7, metalness: 0.25 })
+  );
+  containerRim.position.y = 0.9;
+  destructionContainer.add(containerRim);
+  const containerSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.65, 0.48),
+    new THREE.MeshStandardMaterial({
+      map: createWarehouseZoneSignTexture('PEMUSNAHAN', 'RUSAKKAN KEMASAN', '#991b1b', maxAniso),
+      roughness: 0.65,
+    })
+  );
+  containerSign.position.set(0, 0.82, 0.82);
+  destructionContainer.add(containerSign);
+  const destructionPackage = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.14, 0.34),
+    new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.9 })
+  );
+  destructionPackage.position.set(0, 0.98, 0);
+  destructionPackage.rotation.y = 0.4;
+  destructionPackage.visible = false;
+  destructionContainer.add(destructionPackage);
+  group.add(destructionContainer);
 
   // Corridor guide strip (connecting warehouse to sales floor)
   const corridorStrip = new THREE.Mesh(
@@ -918,5 +1093,6 @@ export function buildBuildingAndSite(maxAniso: number): BuildingEnvironment {
     updateReceivingVisuals,
     updateExtraRacks,
     dockShutter,
+    destructionPackage,
   };
 }

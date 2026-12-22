@@ -16,9 +16,11 @@ export type ZoneId =
   | 'staging_restock'
   | 'damaged_zone'
   | 'expired_zone'
+  | 'expired_loading_dock'
+  | 'destruction_container'
   | 'staff_corridor';
 
-export type SelectableId = FixtureId | ZoneId | 'delivery_truck';
+export type SelectableId = FixtureId | ZoneId | 'delivery_truck' | 'expired_delivery_truck';
 
 export type StockStatus = 'NORMAL' | 'MENIPIS' | 'HABIS';
 
@@ -38,6 +40,8 @@ export type FlowEventType =
   | 'KEDALUWARSA'
   | 'RUSAK'
   | 'SALAH_KIRIM'
+  | 'RETUR_KE_SUPPLIER'
+  | 'PEMUSNAHAN'
   | 'PERINGATAN_ROP'
   | 'SISTEM';
 
@@ -54,7 +58,7 @@ export type NavSection =
 
 export type CameraPreset = 'isometrik' | 'atas' | 'depan_truk' | 'interior' | 'gudang' | 'kasir' | 'reset';
 
-export type StaffTeam = 'PENERIMAAN' | 'RESTOCK' | 'QC' | 'KASIR';
+export type StaffTeam = 'PENERIMAAN' | 'RESTOCK' | 'QC' | 'KASIR' | 'RETUR_PEMUSNAHAN';
 
 export type StaffWorkStatus =
   | 'Menunggu'
@@ -64,6 +68,8 @@ export type StaffWorkStatus =
   | 'Membawa barang'
   | 'Memeriksa produk'
   | 'Menyelesaikan tugas'
+  | 'Merusak kemasan'
+  | 'Memuat barang'
   | 'Petugas kasir belum tersedia';
 
 export type TruckDeliveryState =
@@ -111,6 +117,22 @@ export interface TruckStatusSnapshot {
   currentCondition: ReceiptCondition | null;
 }
 
+export type ExpiredTruckState = 'WAITING' | 'ARRIVING' | 'LOADING' | 'DEPARTING';
+
+export interface ExpiredTruckStatusSnapshot {
+  state: ExpiredTruckState;
+  label: string;
+  returnQty: number;
+  disposalQty: number;
+}
+
+export interface ExpiredTruckManifestItem {
+  productId: ProductId;
+  productName: string;
+  qty: number;
+  canReturn: boolean;
+}
+
 export interface StaffStatusSnapshot {
   id: number;
   kode: string;
@@ -148,6 +170,8 @@ export interface ProductConfig {
   ropGudang: number;
   reorderQty: number;
   shelfLifeTicks: number;
+  nearExpiryDays?: number;
+  canReturn?: boolean;
   expiryDate?: string;
   damageRate: number;
   wrongDeliveryRate: number;
@@ -163,6 +187,9 @@ export interface NewProductInput {
   stokMinimum: number;
   kapasitasPenyimpanan: number;
   expiryDate?: string;
+  shelfLifeDays?: number;
+  nearExpiryDays?: number;
+  canReturn?: boolean;
   deskripsi?: string;
 }
 
@@ -225,6 +252,8 @@ export interface WarehouseCapacityInfo {
   full: boolean;
   expiredCapacity: number;
   expiredUsed: number;
+  expiredQueued: number;
+  expiredTruckCallActive: boolean;
   damagedCapacity: number;
   damagedUsed: number;
 }
@@ -235,6 +264,7 @@ export interface ProductState {
   stokEtalase: number;
   stokKedaluwarsa: number;
   stokRusak: number;
+  stokAntreanKedaluwarsa: number;
   stokNormal: number;
   stokFisik: number;
   totalMasukLayak: number;
@@ -244,8 +274,11 @@ export interface ProductState {
   totalKeluar: number;
   totalKedaluwarsa: number;
   totalRusak: number;
+  totalRetur: number;
+  totalPemusnahan: number;
   statusEtalase: StockStatus;
   statusGudang: StockStatus;
+  warehouseBatches: StockBatch[];
   batches: StockBatch[];
   lastRestockSuccessTick: number;
   lastOutOfStockTick: number;
@@ -259,6 +292,7 @@ export interface AggregateMetrics {
   stokEtalase: number;
   stokKedaluwarsa: number;
   stokRusak: number;
+  stokAntreanKedaluwarsa: number;
   stokNormal: number;
   stokFisik: number;
   totalMasukLayak: number;
@@ -268,6 +302,8 @@ export interface AggregateMetrics {
   totalKeluar: number;
   totalKedaluwarsa: number;
   totalRusak: number;
+  totalRetur: number;
+  totalPemusnahan: number;
   produkMenipis: number;
   produkHabis: number;
 }
@@ -279,6 +315,7 @@ export interface HistoryPoint {
   stokEtalase: number;
   stokNormal: number;
   stokKedaluwarsa: number;
+  stokAntreanKedaluwarsa: number;
   stokRusak: number;
   stokFisik: number;
   barangMasukTick: number;
@@ -349,6 +386,7 @@ export interface SimulationSnapshot {
   history: HistoryPoint[];
   logs: ActivityEntry[];
   params: SimulationParameters;
+  expiredTruckCallActive: boolean;
   selectedId: SelectableId | null;
   alertMessage: string | null;
 }

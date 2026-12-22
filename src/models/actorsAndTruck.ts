@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createCardboardTexture, createTruckSideTexture } from './textures';
+import { createCardboardTexture, createExpiredTruckSideTexture, createTruckSideTexture } from './textures';
 import { TRUCK_SIDE_LOADING_ANCHOR } from './layoutCoords';
 
 export interface TruckRig {
@@ -8,6 +8,11 @@ export interface TruckRig {
   sideDoor: THREE.Mesh;
   wheels: THREE.Mesh[];
   cargoCrates: THREE.Mesh[];
+}
+
+export interface ExpiredTruckRig extends TruckRig {
+  returnCargoCrates: THREE.Mesh[];
+  disposalCargoCrates: THREE.Mesh[];
 }
 
 export interface CharacterRig {
@@ -49,6 +54,7 @@ export function buildDeliveryTruck(maxAniso: number): TruckRig {
     new THREE.BoxGeometry(2.26, 2.15, 4.3),
     [cargoSideMat, cargoSideMat, cargoWhiteMat, cargoWhiteMat, cargoWhiteMat, cargoWhiteMat]
   );
+  cargoBox.name = 'truck_cargo_box';
   cargoBox.position.set(0, 1.82, -0.82);
   cargoBox.castShadow = true;
   cargoBox.receiveShadow = true;
@@ -154,6 +160,50 @@ export function buildDeliveryTruck(maxAniso: number): TruckRig {
   }
 
   return { group: g, rearDoor, sideDoor, wheels, cargoCrates };
+}
+
+export function buildExpiredDeliveryTruck(maxAniso: number): ExpiredTruckRig {
+  const truck = buildDeliveryTruck(maxAniso);
+  truck.group.name = 'expired_delivery_truck';
+  const sideTexture = createExpiredTruckSideTexture(maxAniso);
+  truck.group.traverse((object) => {
+    if (object.userData.selectableId === 'delivery_truck') {
+      object.userData.selectableId = 'expired_delivery_truck';
+    }
+    if (!(object instanceof THREE.Mesh)) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach((material) => {
+      if (!(material instanceof THREE.MeshStandardMaterial)) return;
+      if (material.color.getHex() === 0x2563eb) material.color.setHex(0xf97316);
+      if (object.name === 'truck_cargo_box' || object.name === 'truck_side_loading_door') {
+        material.map = sideTexture;
+        material.needsUpdate = true;
+      }
+    });
+  });
+  truck.cargoCrates.forEach((crate) => (crate.visible = false));
+
+  const crateGeometry = new THREE.BoxGeometry(0.52, 0.42, 0.5);
+  const returnMaterial = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.72 });
+  const disposalMaterial = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.72 });
+  const returnCargoCrates: THREE.Mesh[] = [];
+  const disposalCargoCrates: THREE.Mesh[] = [];
+  for (let row = 0; row < 3; row++) {
+    const returnCrate = new THREE.Mesh(crateGeometry, returnMaterial);
+    returnCrate.position.set(0.28, 1.0 + row * 0.44, TRUCK_SIDE_LOADING_ANCHOR.z);
+    returnCrate.castShadow = true;
+    returnCrate.visible = false;
+    truck.group.add(returnCrate);
+    returnCargoCrates.push(returnCrate);
+
+    const disposalCrate = new THREE.Mesh(crateGeometry, disposalMaterial);
+    disposalCrate.position.set(0.82, 1.0 + row * 0.44, TRUCK_SIDE_LOADING_ANCHOR.z);
+    disposalCrate.castShadow = true;
+    disposalCrate.visible = false;
+    truck.group.add(disposalCrate);
+    disposalCargoCrates.push(disposalCrate);
+  }
+  return { ...truck, returnCargoCrates, disposalCargoCrates };
 }
 
 /**

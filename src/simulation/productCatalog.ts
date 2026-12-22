@@ -8,7 +8,7 @@ function futureDate(daysAhead: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export const DEFAULT_PRODUCTS: ProductConfig[] = [
+const PRODUCT_CONFIGS: ProductConfig[] = [
   // === MAKANAN (9) ===
   {
     id: 'mi_instan',
@@ -456,6 +456,12 @@ export const DEFAULT_PRODUCTS: ProductConfig[] = [
   },
 ];
 
+const TICKS_PER_SIMULATION_DAY = 24;
+export const DEFAULT_PRODUCTS: ProductConfig[] = PRODUCT_CONFIGS.map((product) => ({
+  ...product,
+  shelfLifeTicks: product.shelfLifeTicks * TICKS_PER_SIMULATION_DAY,
+}));
+
 // Kept for backward compatibility where default list is referenced
 export const PRODUCT_IDS: ProductId[] = DEFAULT_PRODUCTS.map((p) => p.id);
 
@@ -536,11 +542,27 @@ export const ZONE_CATALOG: Record<ZoneId, ZoneInfo> = {
     warna: '#ea580c',
     metricLabel: 'Stok Kedaluwarsa',
   },
+  expired_loading_dock: {
+    id: 'expired_loading_dock',
+    nama: 'Titik Muat Retur & Pemusnahan',
+    deskripsi:
+      'Titik muat di sisi belakang gudang untuk truk retur dan pemusnahan, terpisah dari jalur truk barang masuk.',
+    warna: '#f97316',
+    metricLabel: 'Muatan Truk Retur & Pemusnahan',
+  },
+  destruction_container: {
+    id: 'destruction_container',
+    nama: 'Kontainer Pemusnahan',
+    deskripsi:
+      'Kontainer tertutup untuk produk kedaluwarsa yang tidak dapat diretur. Kemasan dirusak sebelum dimuat ke truk.',
+    warna: '#7f1d1d',
+    metricLabel: 'Stok Menunggu Pemusnahan',
+  },
   staff_corridor: {
     id: 'staff_corridor',
     nama: 'Koridor Pergerakan Pegawai',
     deskripsi:
-      'Jalur pintu ayun khusus 3 karyawan antar gudang dan area etalase untuk restock & pemeriksaan mutu.',
+      'Jalur pintu ayun khusus karyawan antar gudang dan area etalase untuk restock & pemeriksaan mutu.',
     warna: '#64748b',
     metricLabel: 'Total Perpindahan',
   },

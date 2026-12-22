@@ -107,6 +107,8 @@ export const ZONE_CENTERS: Record<ZoneId, Vec3> = {
   staging_restock: { x: 2.8, y: BUILDING.floorY, z: -3.4 },
   damaged_zone: { x: -7.1, y: BUILDING.floorY, z: -3.15 },
   expired_zone: { x: -7.1, y: BUILDING.floorY, z: -5.85 },
+  expired_loading_dock: { x: -14.25, y: BUILDING.floorY, z: -5.85 },
+  destruction_container: { x: -8.0, y: BUILDING.floorY, z: -12.8 },
   staff_corridor: { x: 0.0, y: BUILDING.floorY, z: -1.7 },
 };
 
@@ -128,6 +130,39 @@ export const TRUCK_PATH = {
   // Flow-line waypoint on the loading-dock platform.
   dockDrop: { x: 9.7, y: BUILDING.floorY + 0.3, z: -4.2 },
 };
+
+export const EXPIRED_TRUCK_DOCK_YAW = 0;
+export const EXPIRED_TRUCK_PATH = {
+  spawn: { x: -16.1, y: 0.03, z: -20.0 },
+  dockStop: { x: -16.1, y: 0.03, z: -5.85 },
+  despawn: { x: -16.1, y: 0.03, z: -20.0 },
+};
+export const EXPIRED_TRUCK_LOADING_POINT = { x: -14.27, y: BUILDING.floorY, z: -5.85 };
+export const EXPIRED_TRUCK_WORKER_STANDOFF = 0.65;
+export const DESTRUCTION_CONTAINER_POSITION = { x: -8.0, y: BUILDING.floorY, z: -12.8 };
+
+export const EXPIRED_ACCESS_DOOR = {
+  centerZ: -4.5,
+  width: 1.5,
+  height: 2.45,
+};
+export const EXPIRED_AREA_PICKUP_POINT = {
+  x: ZONE_CENTERS.expired_zone.x,
+  y: BUILDING.floorY,
+  z: -4.85,
+};
+export const EXPIRED_AREA_STAFF_HOME = { x: -8.42, y: BUILDING.floorY, z: -4.85 };
+export const EXPIRED_ACCESS_DOOR_APPROACH = { x: -8.42, y: BUILDING.floorY, z: EXPIRED_ACCESS_DOOR.centerZ };
+export const EXPIRED_ACCESS_OUTSIDE_DOOR = { x: -9.8, y: BUILDING.floorY, z: EXPIRED_ACCESS_DOOR.centerZ };
+export const EXPIRED_ACCESS_TO_TRUCK_ROUTE = [
+  { x: EXPIRED_ACCESS_OUTSIDE_DOOR.x, y: BUILDING.floorY, z: EXPIRED_TRUCK_LOADING_POINT.z },
+  EXPIRED_TRUCK_LOADING_POINT,
+];
+export const EXPIRED_ACCESS_TO_CONTAINER_ROUTE = [
+  { x: EXPIRED_ACCESS_OUTSIDE_DOOR.x, y: BUILDING.floorY, z: -7.8 },
+  { x: DESTRUCTION_CONTAINER_POSITION.x, y: BUILDING.floorY, z: -7.8 },
+  DESTRUCTION_CONTAINER_POSITION,
+];
 
 // Main interior aisle coordinates (NO shoppers/customers)
 export const MAIN_AISLE_Z = 0.45;

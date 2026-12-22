@@ -8,6 +8,7 @@ import {
   SimulationParameters,
   SimulationSnapshot,
   StockLocation,
+  ExpiredTruckManifestItem,
   TruckCratePayload,
 } from '../types/inventory';
 import { FIXTURE_TO_DEFAULT_PRODUCT } from '../simulation/productCatalog';
@@ -161,6 +162,15 @@ export class SimulationStore {
     return res;
   }
 
+  public updateProductConfig(
+    productId: ProductId,
+    config: { canReturn?: boolean; nearExpiryDays?: number }
+  ): { ok: boolean; error?: string } {
+    const result = this.engine.updateProductConfig(productId, config);
+    if (result.ok) this.notifyState(true);
+    return result;
+  }
+
   public setWarehouseCapacity(newMax: number): { ok: boolean; error?: string } {
     const res = this.engine.setWarehouseCapacity(newMax);
     if (res.ok) this.notifyState(true);
@@ -216,6 +226,33 @@ export class SimulationStore {
 
   public shiftNextShipment() {
     return this.engine.shiftNextShipment();
+  }
+
+  public getExpiredTruckManifest(): ExpiredTruckManifestItem[] {
+    return this.engine.productIds
+      .map((productId) => this.engine.products[productId])
+      .filter((product) => product.stokKedaluwarsa > 0)
+      .map((product) => ({
+        productId: product.config.id,
+        productName: product.config.nama,
+        qty: product.stokKedaluwarsa,
+        canReturn: product.config.canReturn ?? ['Makanan', 'Minuman'].includes(product.config.kategori),
+      }))
+      .sort((a, b) => Number(b.canReturn) - Number(a.canReturn) || a.productName.localeCompare(b.productName));
+  }
+
+  public commitExpiredTruckLoad(productId: ProductId, qty: number) {
+    const result = this.engine.commitExpiredTruckLoad(productId, qty);
+    if (result.ok) {
+      this.emitEvents(result.events);
+      this.notifyState(true);
+    }
+    return result;
+  }
+
+  public completeExpiredTruckCall(): void {
+    this.engine.completeExpiredTruckCall();
+    this.notifyState(true);
   }
 
   public getQueuedShipmentCount(): number {

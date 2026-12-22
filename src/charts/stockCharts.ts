@@ -98,6 +98,8 @@ export function drawFlowTotalsBarChart(
     barangKeluar: number;
     kedaluwarsa: number;
     rusak: number;
+    retur: number;
+    pemusnahan: number;
   }
 ): void {
   const setup = setupCanvas(canvas);
@@ -110,6 +112,8 @@ export function drawFlowTotalsBarChart(
     { label: 'Keluar (Kasir)', val: totals.barangKeluar, color: '#0891b2' },
     { label: 'Kedaluwarsa', val: totals.kedaluwarsa, color: '#ea580c' },
     { label: 'Rusak/Salah', val: totals.rusak, color: '#7c3aed' },
+    { label: 'Retur', val: totals.retur, color: '#0f766e' },
+    { label: 'Pemusnahan', val: totals.pemusnahan, color: '#b91c1c' },
   ];
 
   const pad = { top: 22, right: 10, bottom: 26, left: 10 };
@@ -138,7 +142,7 @@ export function drawFlowTotalsBarChart(
     ctx.fillStyle = '#475569';
     ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
     ctx.textBaseline = 'top';
-    ctx.fillText(item.label, cx, pad.top + ch + 7);
+    ctx.fillText(item.label, cx, pad.top + ch + 7, Math.max(1, slot - 2));
   });
 }
 
